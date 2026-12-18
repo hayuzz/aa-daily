@@ -37,7 +37,6 @@ local REDEEM_CODES = {
     "NIGHTMAREARENA",
     "SWORDSMITH",
     "HEAVENSSTADIUM",
-    "matchmaking fix 1226",
 }
 
 local function GetVNDateStr(ts)
