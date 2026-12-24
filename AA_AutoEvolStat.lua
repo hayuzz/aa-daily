@@ -380,6 +380,10 @@ task.spawn(function()
             if type(t) == "table" then
                 if not session and rawget(t, "inventory") and rawget(t, "profile_data") then
                     session = t
+                    if type(t.collection) == "table" and type(t.collection.collection_profile_data) == "table" then
+                        col = t.collection.collection_profile_data
+                        break
+                    end
                 end
                 if not col and rawget(t, "owned_units") and rawget(t, "equipped_units") then
                     col = t
@@ -539,15 +543,42 @@ task.spawn(function()
     if not isAlive() then return end
 
     local dry = isDryRun()
-    local owned = col.owned_units
-    local equipped = col.equipped_units
+
+    -- LUON doc bang live (AA thay the reference moi cho equipped_units / owned_units sau moi thao tac!)
+    local function getColData()
+        if session and type(session.collection) == "table" and type(session.collection.collection_profile_data) == "table" then
+            return session.collection.collection_profile_data
+        end
+        return col
+    end
+
+    local function getOwned()
+        local c = getColData()
+        return (type(c) == "table" and type(c.owned_units) == "table") and c.owned_units or {}
+    end
+
+    local function getEquipped()
+        local c = getColData()
+        return (type(c) == "table" and type(c.equipped_units) == "table") and c.equipped_units or {}
+    end
+
+    local function findEquippedSlotOf(targetUuid)
+        local eq = getEquipped()
+        for _, s in ipairs({ "1", "2", "3", "4", "5", "6" }) do
+            if eq[s] == targetUuid then return s end
+        end
+        return nil
+    end
 
     -- Tap UUID dang nam o Slot 1, 2, 3 -> TUYET DOI KHONG DUNG VAO!
     local protectedUuids = {}
-    for _, s in ipairs({ "1", "2", "3" }) do
-        local u = equipped[s]
-        if type(u) == "string" and u ~= "" then
-            protectedUuids[u] = true
+    do
+        local eq0 = getEquipped()
+        for _, s in ipairs({ "1", "2", "3" }) do
+            local u = eq0[s]
+            if type(u) == "string" and u ~= "" then
+                protectedUuids[u] = true
+            end
         end
     end
 
@@ -576,6 +607,8 @@ task.spawn(function()
     end
 
     local function collectReadyQueue()
+        local owned = getOwned()
+        local equipped = getEquipped()
         local q = {}
         local seen = {}
         for _, slotKey in ipairs({ "4", "5", "6" }) do
@@ -607,6 +640,7 @@ task.spawn(function()
     end
 
     local function pickBestUnevolved(unitId, excludeSet)
+        local owned = getOwned()
         local bestUuid, bestTd = nil, -1
         for k, u in pairs(owned) do
             if type(u) == "table" and u.unit_id == unitId then
@@ -624,6 +658,8 @@ task.spawn(function()
     end
 
     local function planSlotEquips()
+        local owned = getOwned()
+        local equipped = getEquipped()
         local keepByType = {}
         for _, s in ipairs({ "4", "5", "6" }) do
             local uuid = equipped[s]
@@ -650,6 +686,53 @@ task.spawn(function()
             end
         end
         return keepByType, toEquip
+    end
+
+    local function unequipVerified(slotLabel, targetUuid)
+        for attempt = 1, 3 do
+            if not findEquippedSlotOf(targetUuid) then return true end
+            log(string.format("Dang thao Slot %s (%s)%s...", slotLabel, targetUuid, attempt > 1 and (" [thu lai #" .. attempt .. "]") or ""))
+            local okU, resU = invokeRemote("unequip_unit", targetUuid)
+            if not okU then
+                log("Loi thao Slot " .. slotLabel .. ": " .. tostring(resU))
+            end
+            local dead = os.clock() + 2.5
+            while os.clock() < dead do
+                if not findEquippedSlotOf(targetUuid) then
+                    task.wait(0.65) -- cooldown server de tranh bi bo qua o lenh tiep theo
+                    return true
+                end
+                task.wait(0.15)
+            end
+            task.wait(0.75)
+        end
+        log("Khong the thao Slot " .. slotLabel .. " sau 3 lan thu.")
+        return false
+    end
+
+    local function equipVerified(item)
+        for attempt = 1, 3 do
+            if findEquippedSlotOf(item.uuid) then return true end
+            log(string.format("Dang trang bi %s (%d/%d takedowns)%s...",
+                item.meta.name, item.td, MIN_TAKEDOWNS, attempt > 1 and (" [thu lai #" .. attempt .. "]") or ""))
+            local okE, resE = invokeRemote("equip_unit", item.uuid)
+            if not okE then
+                log("Loi trang bi " .. item.meta.name .. ": " .. tostring(resE))
+            end
+            local dead = os.clock() + 2.5
+            while os.clock() < dead do
+                local placedSlot = findEquippedSlotOf(item.uuid)
+                if placedSlot then
+                    log(string.format("Da trang bi %s vao Slot %s!", item.meta.name, placedSlot))
+                    task.wait(0.65) -- cooldown server de tranh bi bo qua o lenh tiep theo
+                    return true
+                end
+                task.wait(0.15)
+            end
+            task.wait(0.75)
+        end
+        log("Khong the trang bi " .. item.meta.name .. " sau 3 lan thu.")
+        return false
     end
 
     -- Quet nhanh truoc de biet co viec thuc su can lam khong -> tranh khoa/mo Nousigi vo ich!
@@ -693,7 +776,7 @@ task.spawn(function()
             if not isAlive() then break end
             local uuid = entry.uuid
             local meta = entry.meta
-            local uObj = owned[uuid]
+            local uObj = getOwned()[uuid]
             if type(uObj) == "table" and uObj.unit_id == meta.unitId then
                 local cubes = getItemCount(session, STAT_CUBE_ITEM_ID)
                 if cubes < 1 then
@@ -744,18 +827,18 @@ task.spawn(function()
                                 if not okRoll then
                                     log("Loi Roll All cho " .. meta.name .. ": " .. tostring(resRoll) .. " -> bo qua Evol de an toan!")
                                 else
-                                    task.wait(0.6)
+                                    task.wait(0.75)
                                     -- 2. Evol unit
                                     log(string.format("Dang Evol %s -> %s...", meta.name, meta.evolvedName))
                                     local okEv, resEv = invokeRemote("evolve_unit", uuid)
                                     if not okEv then
                                         log("Loi Evol " .. meta.name .. ": " .. tostring(resEv))
                                     else
-                                        -- Cho server cap nhat unit_id thanh evolvedId
+                                        -- Cho server cap nhat unit_id thanh evolvedId (doc live tu getOwned())
                                         local evolvedOk = false
                                         local eDead = os.clock() + 6
                                         while os.clock() < eDead do
-                                            local curU = owned[uuid]
+                                            local curU = getOwned()[uuid]
                                             if type(curU) == "table" and curU.unit_id == meta.evolvedId then
                                                 evolvedOk = true
                                                 uObj = curU
@@ -766,6 +849,7 @@ task.spawn(function()
                                         if evolvedOk then
                                             log("Evol thanh cong " .. meta.evolvedName .. "!")
                                             sendEvolWebhook(meta, uObj, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls())
+                                            task.wait(0.65)
                                         else
                                             log("Khong thay xac nhan unit_id sau Evol cho " .. meta.name .. " (" .. uuid .. ").")
                                         end
@@ -800,10 +884,11 @@ task.spawn(function()
 
         if #toEquip > 0 then
             -- Thao cac con o Slot 4, 5, 6 KHONG nam trong keepByType (chi thao dung so luong slot can cho toEquip!)
+            local eqNow = getEquipped()
             local freeSlots = 0
             local removable = {}
             for _, s in ipairs({ "4", "5", "6" }) do
-                local uuid = equipped[s]
+                local uuid = eqNow[s]
                 if not uuid or uuid == "" then
                     freeSlots += 1
                 else
@@ -823,17 +908,7 @@ task.spawn(function()
                 if dry then
                     log(string.format("[DRY-RUN] Se thao Slot %s (%s).", rem.slot, rem.uuid))
                 else
-                    log(string.format("Dang thao Slot %s (%s)...", rem.slot, rem.uuid))
-                    local okU, resU = invokeRemote("unequip_unit", rem.uuid)
-                    if okU then
-                        local uDead = os.clock() + 4
-                        while os.clock() < uDead do
-                            if equipped[rem.slot] ~= rem.uuid then break end
-                            task.wait(0.15)
-                        end
-                    else
-                        log("Loi thao Slot " .. rem.slot .. ": " .. tostring(resU))
-                    end
+                    unequipVerified(rem.slot, rem.uuid)
                 end
             end
 
@@ -841,21 +916,7 @@ task.spawn(function()
                 if dry then
                     log(string.format("[DRY-RUN] Se trang bi %s (%s | %d/%d takedowns).", item.meta.name, item.uuid, item.td, MIN_TAKEDOWNS))
                 else
-                    log(string.format("Dang trang bi %s (%d/%d takedowns)...", item.meta.name, item.td, MIN_TAKEDOWNS))
-                    local okE, resE = invokeRemote("equip_unit", item.uuid)
-                    if okE then
-                        local eDead = os.clock() + 4
-                        while os.clock() < eDead do
-                            local foundEq = false
-                            for _, s in ipairs({ "4", "5", "6" }) do
-                                if equipped[s] == item.uuid then foundEq = true; break end
-                            end
-                            if foundEq then break end
-                            task.wait(0.15)
-                        end
-                    else
-                        log("Loi trang bi " .. item.meta.name .. ": " .. tostring(resE))
-                    end
+                    equipVerified(item)
                 end
             end
         end
