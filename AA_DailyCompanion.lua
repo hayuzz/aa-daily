@@ -32,7 +32,7 @@ local CONFIG_FILE = "AA_DailyCompanion_" .. tostring(LocalPlayer.Name) .. ".json
 local BANNERS = { "EventClover", "Summer2026", "MistyVillage" }
 local LOBBY_DELAYS = { 2.0, 3.0, 4.0, 5.0 }
 local REDEEM_CODES = {
-    "MATCHMAKINGFIX1226",
+    "CHRISTMAS26",
     "SORRY4SHUTDOWN",
     "NIGHTMAREARENA",
     "SWORDSMITH",
