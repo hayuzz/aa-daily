@@ -661,9 +661,16 @@ end
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "AA_DailyCompanion"
 Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
 Gui.DisplayOrder = 95
 Gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 if getgenv then getgenv().AA_DailyCompanion_Gui = Gui end
+
+local uiConns = {}
+local function trackConn(c)
+    if c then table.insert(uiConns, c) end
+    return c
+end
 
 local Main = Instance.new("Frame")
 Main.Size = UDim2.fromOffset(290, 432)
@@ -707,25 +714,29 @@ MinBtn.AutoButtonColor = false
 MinBtn.Parent = Top
 corner(MinBtn, 5)
 
--- Drag
+-- Drag (dung UIS.InputEnded, KHONG dung inp.Changed de tranh leak singleton MouseButton1!)
 do
-    local dragging, startInput, startPos
+    local dragging, dragType, startInput, startPos = false, nil, nil, nil
     Top.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
             dragging = true
+            dragType = inp.UserInputType
             startInput = inp.Position
             startPos = Main.Position
-            inp.Changed:Connect(function()
-                if inp.UserInputState == Enum.UserInputState.End then dragging = false end
-            end)
         end
     end)
-    UIS.InputChanged:Connect(function(inp)
+    trackConn(UIS.InputChanged:Connect(function(inp)
         if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
             local d = inp.Position - startInput
             Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
-    end)
+    end))
+    trackConn(UIS.InputEnded:Connect(function(inp)
+        if dragging and inp.UserInputType == dragType then
+            dragging = false
+            dragType = nil
+        end
+    end))
 end
 
 local Body = Instance.new("Frame")
@@ -746,7 +757,7 @@ lay.Padding = UDim.new(0, 6)
 lay.SortOrder = Enum.SortOrder.LayoutOrder
 lay.Parent = Body
 
---// Nut bong bong tron nho giong Nousigi (goc duoi trai, keo tha duoc)
+--// Nut logo tron luon hien o goc duoi trai: CHI bam dung trong hinh tron logo moi bat/tat UI!
 local BubbleBtn = Instance.new("TextButton")
 BubbleBtn.Name = "MiniBubble"
 BubbleBtn.Size = UDim2.fromOffset(44, 44)
@@ -757,7 +768,7 @@ BubbleBtn.TextSize = 13
 BubbleBtn.TextColor3 = Theme.Accent
 BubbleBtn.Text = "DQ"
 BubbleBtn.AutoButtonColor = false
-BubbleBtn.Visible = false
+BubbleBtn.Visible = true
 BubbleBtn.Parent = Gui
 corner(BubbleBtn, 22)
 local BubbleStroke = Instance.new("UIStroke")
@@ -779,39 +790,53 @@ local minimized = false
 local function SetMinimized(state)
     minimized = state == true
     Main.Visible = not minimized
-    BubbleBtn.Visible = minimized
+    BubbleBtn.Visible = true
 end
 
 MinBtn.MouseButton1Click:Connect(function()
     SetMinimized(true)
 end)
 
--- Keo tha bong bong + click mo lai UI
+-- Keo tha logo tron + CHI click dung ben trong hinh tron logo moi bat/tat UI (khong bao gio bat nham khi click ngoai!)
 do
-    local dragging, moved, startInput, startPos
+    local dragging, moved, dragType, startInput, startPos = false, false, nil, nil, nil
+    local function isInsideLogoCircle(pos)
+        local ap = BubbleBtn.AbsolutePosition
+        local as = BubbleBtn.AbsoluteSize
+        local r = math.min(as.X, as.Y) * 0.5
+        local cx = ap.X + as.X * 0.5
+        local cy = ap.Y + as.Y * 0.5
+        local dx = pos.X - cx
+        local dy = pos.Y - cy
+        return (dx * dx + dy * dy) <= ((r + 1) * (r + 1))
+    end
+
     BubbleBtn.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            if not isInsideLogoCircle(inp.Position) then return end
             dragging = true
             moved = false
+            dragType = inp.UserInputType
             startInput = inp.Position
             startPos = BubbleBtn.Position
-            inp.Changed:Connect(function()
-                if inp.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                    if not moved then
-                        SetMinimized(false)
-                    end
-                end
-            end)
         end
     end)
-    UIS.InputChanged:Connect(function(inp)
+    trackConn(UIS.InputChanged:Connect(function(inp)
         if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
             local d = inp.Position - startInput
             if d.Magnitude > 5 then moved = true end
             BubbleBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
-    end)
+    end))
+    trackConn(UIS.InputEnded:Connect(function(inp)
+        if dragging and inp.UserInputType == dragType then
+            dragging = false
+            dragType = nil
+            if not moved and isInsideLogoCircle(inp.Position) then
+                SetMinimized(not minimized)
+            end
+        end
+    end))
 end
 
 local StatusBox = Instance.new("TextLabel")
@@ -997,6 +1022,10 @@ end
 
 local function FindNousigiDisableCheckbox()
     local ng = CoreGui:FindFirstChild("RobloxGui") and CoreGui.RobloxGui:FindFirstChild("Nousigi Hub GUI")
+    if not ng and type(gethui) == "function" then
+        local okH, hui = pcall(gethui)
+        if okH and hui then ng = hui:FindFirstChild("Nousigi Hub GUI") end
+    end
     if not ng then ng = CoreGui:FindFirstChild("Nousigi Hub GUI", true) end
     if not ng then return nil, nil end
     local cb = ng:FindFirstChild("input-checkbox-Disable Auto Joiners", true)
@@ -1004,6 +1033,39 @@ local function FindNousigiDisableCheckbox()
     local btn = cb:FindFirstChild("checkbox-btn", true)
     local boxChecked = cb:FindFirstChild("checkbox-box-checked", true)
     return btn, boxChecked
+end
+
+local function FireNousigiCheckboxBtn(btn)
+    if not btn then return false end
+    if type(firesignal) == "function" then
+        for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
+            local okS, sig = pcall(function() return btn[sigName] end)
+            if okS and sig then
+                local hasConn = true
+                if type(getconnections) == "function" then
+                    local okC, cs = pcall(getconnections, sig)
+                    hasConn = (okC and type(cs) == "table" and #cs > 0)
+                end
+                if hasConn then
+                    pcall(firesignal, sig)
+                    return true
+                end
+            end
+        end
+    end
+    if type(getconnections) == "function" then
+        for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
+            local okS, sig = pcall(function() return btn[sigName] end)
+            if okS and sig then
+                local okC, cs = pcall(getconnections, sig)
+                if okC and type(cs) == "table" and #cs > 0 then
+                    for _, c in ipairs(cs) do pcall(function() c:Fire() end) end
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 local function GetNousigiDisableState()
@@ -1018,16 +1080,15 @@ local function GetNousigiDisableState()
     return false, false
 end
 
--- Set truc tiep trang thai "Disable Auto Joiners" tren Nousigi (uu tien firesignal len checkbox de dong bo ca UI + RAM + config)
+-- Set truc tiep trang thai "Disable Auto Joiners" tren Nousigi (uu tien firesignal MouseButton1Click len checkbox de dong bo ca UI + RAM + config)
 local function SetNousigiDisableState(targetBool)
     local cur, found = GetNousigiDisableState()
     if not found then return false end
     if cur == targetBool then return true end
 
     local btn = select(1, FindNousigiDisableCheckbox())
-    if btn and type(firesignal) == "function" then
-        pcall(firesignal, btn.MouseButton1Down)
-        task.wait(0.15)
+    if btn and FireNousigiCheckboxBtn(btn) then
+        task.wait(0.2)
         local afterCur = select(1, GetNousigiDisableState())
         if afterCur == targetBool then
             return true
@@ -1119,6 +1180,7 @@ end
 
 -- Bao dam giai phong ngay neu script bi dong / chay lai / bat dau TP ra khoi sanh
 Gui.Destroying:Connect(function()
+    for _, c in ipairs(uiConns) do pcall(function() c:Disconnect() end) end
     pcall(ReleaseNousigiPause)
 end)
 
@@ -1130,11 +1192,11 @@ pcall(function()
                 nousigiPauseHeld = false
                 nousigiPauseToken += 1
                 local tbl = FindNousigiAutoJoinSetting()
-                if tbl then tbl["Disable Auto Joiners"] = false end
                 local btn = select(1, FindNousigiDisableCheckbox())
-                if btn and type(firesignal) == "function" then
-                    pcall(firesignal, btn.MouseButton1Down)
+                if btn and (not tbl or tbl["Disable Auto Joiners"] == true) then
+                    FireNousigiCheckboxBtn(btn)
                 end
+                if tbl then tbl["Disable Auto Joiners"] = false end
                 RestoreNousigiDiskFlag()
                 Config.NousigiPausedByUs = false
                 SaveConfig()

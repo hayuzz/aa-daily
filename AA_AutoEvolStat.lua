@@ -1,11 +1,13 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v1.0.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v1.1.0) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll Stat Cube + Evolve + Discord Webhook + Re-Equip (Slots 4, 5, 6)
+-- + Compact Nousigi-Style Companion UI (chi bam vao logo tron moi bat/tat UI)
 --
 -- Chuc nang:
---   1. Whitelist theo ten tai khoan (khong nam trong list -> thoat ngay, 0 RAM).
---   2. Chi chay o Sanh (Lobby PlaceId 8304191830), cho game load du du lieu.
---   3. Tu dong bat "Disable Auto Joiners" cua Nousigi (crash-safe) truoc khi lam.
+--   1. Whitelist theo ten tai khoan (khong nam trong list -> thoat ngay, 0 RAM, 0 UI).
+--   2. Chi chay xu ly o Sanh (Lobby PlaceId 8304191830), UI giong AA_DailyCompanion.
+--   3. Tu dong bat "Disable Auto Joiners" cua Nousigi (dong bo UI checkbox + RAM + crash-safe)
+--      truoc khi lam, xong tu tat lai tra quyen cho Nousigi.
 --   4. Kiem tra 3 loai unit: Fishi (ishmael), Water Goddess (aqua), Armored Crusader (darkness):
 --      - Neu du >= 7,500 takedowns:
 --        + Kiem tra Stat Cube (reroll_stat_all >= 1). Het Cube -> BO QUA, KHONG evol!
@@ -13,14 +15,13 @@
 --            Fishi -> Captain's Hat (ishmael_hat)
 --            Water Goddess -> Lotus Scepter (aqua_staff)
 --            Armored Crusader -> Crusader Sword (darkness_sword)
---        + Roll All 1 lan (reroll_base_stats_all) truoc khi Evol.
---        + Evol unit (evolve_unit) -> doc 3 chi so + % sau Evol -> gui Discord Webhook
+--        + Xac nhan server san sang evol (get_evolve_ready_units) -> Roll All 1 lan
+--          (reroll_base_stats_all) -> Evol (evolve_unit) -> gui Discord Webhook
 --          (ping <@UserId> neu co it nhat 1 dong tu S+ tro len: S+ / SS / SSS).
 --   5. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3),
 --      moi loai toi da 1 con chua evol; khong du 3 loai thi co loai nao gan loai do.
---   6. Tat "Disable Auto Joiners" tra quyen cho Nousigi join man tiep.
 --
--- Cach dung (khuyen dung truyen Webhook qua getgenv() de khong lo link tren GitHub public):
+-- Cach dung (truyen Webhook qua getgenv() de khong lo link tren GitHub public):
 --   getgenv().AA_EVOL_WEBHOOK      = "https://discord.com/api/webhooks/..."
 --   getgenv().AA_EVOL_PING_USER_ID = "452715592558968842"
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/hayuzz/aa-daily/main/AA_AutoEvolStat.lua"))()
@@ -99,10 +100,6 @@ local function isAlive()
     return _G.__AA_AUTOEVOL_GEN == MY_GEN
 end
 
-local function log(msg)
-    print("[AA-AutoEvol] " .. tostring(msg))
-end
-
 local function getEnvTable()
     if type(getgenv) == "function" then
         local ok, g = pcall(getgenv)
@@ -128,8 +125,7 @@ end
 
 local function getWebhookUrl()
     local env = getEnvTable()
-    local u = tostring(env.AA_EVOL_WEBHOOK or DEFAULT_WEBHOOK_URL or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    return u
+    return tostring(env.AA_EVOL_WEBHOOK or DEFAULT_WEBHOOK_URL or ""):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
 local function getPingUserId()
@@ -147,6 +143,11 @@ local function round1(n)
     return math.floor((tonumber(n) or 0) * 10 + 0.5) / 10
 end
 
+local function fmtPct(p)
+    local n = tonumber(p) or 0
+    return string.format("%s%.1f%%", n >= 0 and "+" or "", n)
+end
+
 -- ===== MAIN BOOT =====
 task.spawn(function()
     if not game:IsLoaded() then
@@ -158,6 +159,8 @@ task.spawn(function()
     local ReplicatedStorage = game:GetService("ReplicatedStorage")
     local HttpService       = game:GetService("HttpService")
     local CoreGui           = game:GetService("CoreGui")
+    local UIS               = game:GetService("UserInputService")
+    local GuiService        = game:GetService("GuiService")
 
     local lp = Players.LocalPlayer
     local waitLp = 0
@@ -173,191 +176,596 @@ task.spawn(function()
         return
     end
 
-    local httpReq = request or http_request or (syn and syn.request) or (fluxus and fluxus.request) or (http and http.request)
-    local STATE_FILE = "AA_AutoEvol_" .. userName:gsub("[^%w_%-]", "_") .. ".json"
+    -- Don dep GUI cu neu re-execute
+    local envTbl = getEnvTable()
+    if envTbl.AA_AutoEvol_Gui then
+        pcall(function() envTbl.AA_AutoEvol_Gui:Destroy() end)
+        envTbl.AA_AutoEvol_Gui = nil
+    end
 
-    -- ===== PER-ACCOUNT CRASH-SAFE STATE (NOUSIGI PAUSE FLAG) =====
-    local function readState()
-        if type(isfile) == "function" and type(readfile) == "function" then
-            local okEx, ex = pcall(isfile, STATE_FILE)
-            if okEx and ex then
-                local okR, raw = pcall(readfile, STATE_FILE)
-                if okR and type(raw) == "string" and #raw > 1 then
-                    local okD, tbl = pcall(function() return HttpService:JSONDecode(raw) end)
-                    if okD and type(tbl) == "table" then return tbl end
+    local httpReq = request or http_request or (syn and syn.request) or (fluxus and fluxus.request) or (http and http.request)
+    local CONFIG_FILE = "AA_AutoEvol_" .. userName:gsub("[^%w_%-]", "_") .. ".json"
+
+    -- ===== PER-ACCOUNT PERSISTENT CONFIG + CRASH-SAFE STATE =====
+    local Config = {
+        Enabled             = true,
+        PauseNousigiJoiners = true,
+        AutoBuyItem         = true,
+        AutoRollBeforeEvol  = true,
+        AutoEquipSlots      = true,
+        SendWebhook         = true,
+        NousigiPausedByUs   = false,
+    }
+
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_FILE) then
+            local raw = readfile(CONFIG_FILE)
+            if type(raw) == "string" and #raw > 1 then
+                local saved = HttpService:JSONDecode(raw)
+                if type(saved) == "table" then
+                    for k, v in pairs(saved) do
+                        if Config[k] ~= nil and type(v) == type(Config[k]) then
+                            Config[k] = v
+                        end
+                    end
                 end
             end
         end
-        return {}
-    end
+    end)
 
-    local function writeState(tbl)
+    local function SaveConfig()
         if type(writefile) ~= "function" then return end
-        local okE, raw = pcall(function() return HttpService:JSONEncode(tbl) end)
+        local okE, raw = pcall(function() return HttpService:JSONEncode(Config) end)
         if okE and type(raw) == "string" then
-            pcall(writefile, STATE_FILE, raw)
+            pcall(writefile, CONFIG_FILE, raw)
         end
     end
 
-    -- ===== NOUSIGI "Disable Auto Joiners" PAUSE / RESUME (CRASH-SAFE) =====
+    local function IsLobby()
+        local ok, val = pcall(function()
+            return workspace._MAP_CONFIG.IsLobby.Value
+        end)
+        if ok and type(val) == "boolean" then
+            return val == true
+        end
+        return game.PlaceId == LOBBY_PLACE_ID
+    end
+
+    -- ===== COMPACT NOUSIGI-STYLE COMPANION UI (GIONG AA_DailyCompanion) =====
+    local Theme = {
+        Bg      = Color3.fromRGB(23, 24, 28),
+        Top     = Color3.fromRGB(28, 29, 34),
+        Card    = Color3.fromRGB(33, 35, 41),
+        Border  = Color3.fromRGB(48, 51, 60),
+        Accent  = Color3.fromRGB(115, 168, 248),
+        Gold    = Color3.fromRGB(238, 182, 92),
+        Green   = Color3.fromRGB(70, 200, 125),
+        Red     = Color3.fromRGB(235, 95, 95),
+        Off     = Color3.fromRGB(16, 17, 20),
+        Text    = Color3.fromRGB(240, 242, 246),
+        Muted   = Color3.fromRGB(150, 155, 170),
+    }
+
+    local function corner(p, r)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, r or 6)
+        c.Parent = p
+    end
+
+    local function stroke(p, col)
+        local s = Instance.new("UIStroke")
+        s.Color = col or Theme.Border
+        s.Thickness = 1
+        s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        s.Parent = p
+    end
+
+    local Gui = Instance.new("ScreenGui")
+    Gui.Name = "AA_AutoEvolStat"
+    Gui.ResetOnSpawn = false
+    Gui.IgnoreGuiInset = true
+    Gui.DisplayOrder = 96
+    Gui.Parent = (type(gethui) == "function" and gethui()) or CoreGui
+    if type(getgenv) == "function" then
+        pcall(function() getgenv().AA_AutoEvol_Gui = Gui end)
+    end
+
+    local uiConns = {}
+    local function trackConn(c)
+        if c then table.insert(uiConns, c) end
+        return c
+    end
+
+    local Main = Instance.new("Frame")
+    Main.Size = UDim2.fromOffset(290, 356)
+    Main.Position = UDim2.new(0, 318, 0, 90)
+    Main.BackgroundColor3 = Theme.Bg
+    Main.BorderSizePixel = 0
+    Main.ClipsDescendants = true
+    Main.Visible = IsLobby() -- O Sanh mo san, vao tran tu thu gon thanh logo tron
+    Main.Parent = Gui
+    corner(Main, 9)
+    stroke(Main, Theme.Border)
+
+    local Top = Instance.new("Frame")
+    Top.Size = UDim2.new(1, 0, 0, 34)
+    Top.BackgroundColor3 = Theme.Top
+    Top.BorderSizePixel = 0
+    Top.Parent = Main
+
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -60, 1, 0)
+    Title.Position = UDim2.new(0, 12, 0, 0)
+    Title.BackgroundTransparency = 1
+    Title.RichText = true
+    Title.Font = Enum.Font.GothamBold
+    Title.TextSize = 13
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.Text = string.format(
+        '<font color="rgb(115,168,248)">Auto Evol</font> <font color="rgb(238,182,92)">[%s]</font>',
+        tostring(userName)
+    )
+    Title.Parent = Top
+
+    local MinBtn = Instance.new("TextButton")
+    MinBtn.Size = UDim2.fromOffset(24, 24)
+    MinBtn.Position = UDim2.new(1, -30, 0.5, -12)
+    MinBtn.BackgroundColor3 = Theme.Card
+    MinBtn.Font = Enum.Font.GothamBold
+    MinBtn.TextSize = 15
+    MinBtn.TextColor3 = Theme.Text
+    MinBtn.Text = "-"
+    MinBtn.AutoButtonColor = false
+    MinBtn.Parent = Top
+    corner(MinBtn, 5)
+
+    -- Drag khung chinh (dung UIS.InputEnded, KHONG dung inp.Changed de tranh leak singleton MouseButton1!)
+    do
+        local dragging, dragType, startInput, startPos = false, nil, nil, nil
+        Top.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragType = inp.UserInputType
+                startInput = inp.Position
+                startPos = Main.Position
+            end
+        end)
+        trackConn(UIS.InputChanged:Connect(function(inp)
+            if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                local d = inp.Position - startInput
+                Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end))
+        trackConn(UIS.InputEnded:Connect(function(inp)
+            if dragging and inp.UserInputType == dragType then
+                dragging = false
+                dragType = nil
+            end
+        end))
+    end
+
+    local Body = Instance.new("Frame")
+    Body.Size = UDim2.new(1, 0, 1, -34)
+    Body.Position = UDim2.new(0, 0, 0, 34)
+    Body.BackgroundTransparency = 1
+    Body.Parent = Main
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.PaddingRight = UDim.new(0, 10)
+    pad.PaddingTop = UDim.new(0, 8)
+    pad.PaddingBottom = UDim.new(0, 8)
+    pad.Parent = Body
+
+    local lay = Instance.new("UIListLayout")
+    lay.Padding = UDim.new(0, 6)
+    lay.SortOrder = Enum.SortOrder.LayoutOrder
+    lay.Parent = Body
+
+    -- Nut logo tron luon hien o goc duoi trai (nam tren logo DQ cua Daily): CHI bam dung trong hinh tron logo moi bat/tat UI!
+    local BubbleBtn = Instance.new("TextButton")
+    BubbleBtn.Name = "EvolLogoToggle"
+    BubbleBtn.Size = UDim2.fromOffset(44, 44)
+    BubbleBtn.Position = UDim2.new(0, 14, 1, -164)
+    BubbleBtn.BackgroundColor3 = Theme.Top
+    BubbleBtn.Font = Enum.Font.GothamBold
+    BubbleBtn.TextSize = 13
+    BubbleBtn.TextColor3 = Theme.Gold
+    BubbleBtn.Text = "EV"
+    BubbleBtn.AutoButtonColor = false
+    BubbleBtn.Visible = true
+    BubbleBtn.Parent = Gui
+    corner(BubbleBtn, 22)
+
+    local BubbleStroke = Instance.new("UIStroke")
+    BubbleStroke.Color = Theme.Gold
+    BubbleStroke.Thickness = 1.5
+    BubbleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    BubbleStroke.Parent = BubbleBtn
+
+    local BubbleDot = Instance.new("Frame")
+    BubbleDot.Size = UDim2.fromOffset(10, 10)
+    BubbleDot.Position = UDim2.new(1, -10, 0, 2)
+    BubbleDot.BackgroundColor3 = Theme.Green
+    BubbleDot.BorderSizePixel = 0
+    BubbleDot.Parent = BubbleBtn
+    corner(BubbleDot, 5)
+    stroke(BubbleDot, Theme.Bg)
+
+    local minimized = not Main.Visible
+    local function SetMinimized(state)
+        minimized = state == true
+        Main.Visible = not minimized
+        BubbleBtn.Visible = true
+    end
+
+    MinBtn.MouseButton1Click:Connect(function()
+        SetMinimized(true)
+    end)
+
+    -- Keo tha logo tron + CHI click dung trong hinh tron logo moi bat/tat UI (khong bao gio kich hoat khi click ngoai!)
+    do
+        local dragging, moved, dragType, startInput, startPos = false, false, nil, nil, nil
+        local function isInsideLogoCircle(pos)
+            local ap = BubbleBtn.AbsolutePosition
+            local as = BubbleBtn.AbsoluteSize
+            local r = math.min(as.X, as.Y) * 0.5
+            local cx = ap.X + as.X * 0.5
+            local cy = ap.Y + as.Y * 0.5
+            local dx = pos.X - cx
+            local dy = pos.Y - cy
+            return (dx * dx + dy * dy) <= ((r + 1) * (r + 1))
+        end
+
+        BubbleBtn.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                if not isInsideLogoCircle(inp.Position) then return end
+                dragging = true
+                moved = false
+                dragType = inp.UserInputType
+                startInput = inp.Position
+                startPos = BubbleBtn.Position
+            end
+        end)
+        trackConn(UIS.InputChanged:Connect(function(inp)
+            if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                local d = inp.Position - startInput
+                if d.Magnitude > 5 then moved = true end
+                BubbleBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end))
+        trackConn(UIS.InputEnded:Connect(function(inp)
+            if dragging and inp.UserInputType == dragType then
+                dragging = false
+                dragType = nil
+                if not moved and isInsideLogoCircle(inp.Position) then
+                    SetMinimized(not minimized)
+                end
+            end
+        end))
+    end
+
+    local StatusBox = Instance.new("TextLabel")
+    StatusBox.Size = UDim2.new(1, 0, 0, 48)
+    StatusBox.BackgroundColor3 = Theme.Card
+    StatusBox.Font = Enum.Font.Gotham
+    StatusBox.TextSize = 11
+    StatusBox.TextColor3 = Theme.Accent
+    StatusBox.TextXAlignment = Enum.TextXAlignment.Left
+    StatusBox.TextYAlignment = Enum.TextYAlignment.Top
+    StatusBox.TextWrapped = true
+    StatusBox.Text = "Dang khoi dong..."
+    StatusBox.LayoutOrder = 1
+    StatusBox.Parent = Body
+    corner(StatusBox, 6)
+    stroke(StatusBox, Theme.Border)
+    local sp = Instance.new("UIPadding")
+    sp.PaddingLeft = UDim.new(0, 8)
+    sp.PaddingRight = UDim.new(0, 8)
+    sp.PaddingTop = UDim.new(0, 6)
+    sp.Parent = StatusBox
+
+    local function SetStatus(txt, col)
+        local s = tostring(txt)
+        pcall(function()
+            StatusBox.Text = s
+            StatusBox.TextColor3 = col or Theme.Accent
+            BubbleDot.BackgroundColor3 = col or Theme.Accent
+        end)
+        print("[AA-AutoEvol] " .. s)
+    end
+
+    local function AddToggleRow(order, text, getFn, setFn)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 28)
+        row.BackgroundColor3 = Theme.Card
+        row.LayoutOrder = order
+        row.Parent = Body
+        corner(row, 6)
+        stroke(row, Theme.Border)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -56, 1, 0)
+        lbl.Position = UDim2.new(0, 10, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 12
+        lbl.TextColor3 = Theme.Text
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Text = text
+        lbl.Parent = row
+
+        local sw = Instance.new("TextButton")
+        sw.Size = UDim2.fromOffset(36, 18)
+        sw.Position = UDim2.new(1, -44, 0.5, -9)
+        sw.Text = ""
+        sw.AutoButtonColor = false
+        sw.Parent = row
+        corner(sw, 9)
+
+        local kn = Instance.new("Frame")
+        kn.Size = UDim2.fromOffset(12, 12)
+        kn.BackgroundColor3 = Color3.new(1, 1, 1)
+        kn.BorderSizePixel = 0
+        kn.Parent = sw
+        corner(kn, 6)
+
+        local function refresh()
+            local on = getFn()
+            sw.BackgroundColor3 = on and Theme.Accent or Theme.Off
+            kn.Position = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
+        end
+        sw.MouseButton1Click:Connect(function()
+            setFn(not getFn())
+            refresh()
+            SaveConfig()
+        end)
+        refresh()
+    end
+
+    AddToggleRow(2, "Bat Auto Evol Stat", function() return Config.Enabled end, function(v) Config.Enabled = v end)
+    AddToggleRow(3, "Tam tat Auto Joiner Nousigi", function() return Config.PauseNousigiJoiners end, function(v) Config.PauseNousigiJoiners = v end)
+    AddToggleRow(4, "Tu mua do Evol (5k Pearls)", function() return Config.AutoBuyItem end, function(v) Config.AutoBuyItem = v end)
+    AddToggleRow(5, "Roll All 1 lan truoc khi Evol", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
+    AddToggleRow(6, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
+    AddToggleRow(7, "Gui Discord Webhook (S+ ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
+
+    local RunBtn = Instance.new("TextButton")
+    RunBtn.Size = UDim2.new(1, 0, 0, 28)
+    RunBtn.BackgroundColor3 = Theme.Accent
+    RunBtn.Font = Enum.Font.GothamBold
+    RunBtn.TextSize = 12
+    RunBtn.TextColor3 = Color3.new(1, 1, 1)
+    RunBtn.Text = ">  Kiem tra & Chay ngay"
+    RunBtn.AutoButtonColor = false
+    RunBtn.LayoutOrder = 8
+    RunBtn.Parent = Body
+    corner(RunBtn, 6)
+
+    -- ===== NOUSIGI "Disable Auto Joiners" PAUSE / RESUME (DONG BO UI + RAM + CRASH-SAFE) =====
+    local nousigiPauseHeld = false
+    local nousigiPauseToken = 0
     local nousigiSettingsTbl = nil
 
-    local function findNousigiSettingsTable()
+    local function FindNousigiAutoJoinSetting()
         if type(nousigiSettingsTbl) == "table" and rawget(nousigiSettingsTbl, "Disable Auto Joiners") ~= nil then
             return nousigiSettingsTbl
         end
-        local okG, env = pcall(getgenv)
-        if okG and type(env) == "table" then
-            local cfgObj = env.Config or env.Configuration or env.NousigiConfig
-            if type(cfgObj) == "table" then
-                local ajs = cfgObj["Auto Join Setting"]
+        if type(getgc) ~= "function" then return nil end
+
+        for _, t in ipairs(getgc(true)) do
+            if type(t) == "table" and type(rawget(t, "Settings")) == "table" and type(t.JoinersDisabled) == "function" then
+                local ajs = t.Settings["Auto Join Setting"]
                 if type(ajs) == "table" and rawget(ajs, "Disable Auto Joiners") ~= nil then
                     nousigiSettingsTbl = ajs
                     return ajs
                 end
             end
         end
-        if type(getgc) == "function" then
-            for _, t in ipairs(getgc(true)) do
-                if type(t) == "table" and rawget(t, "Disable Auto Joiners") ~= nil and rawget(t, "Joiner Priority") ~= nil then
-                    nousigiSettingsTbl = t
-                    return t
-                end
+        for _, t in ipairs(getgc(true)) do
+            if type(t) == "table" and rawget(t, "Disable Auto Joiners") ~= nil and rawget(t, "Joiner Priority") ~= nil then
+                nousigiSettingsTbl = t
+                return t
             end
         end
         return nil
     end
 
-    local function findNousigiDisableCheckbox()
-        local ng = CoreGui:FindFirstChild("Nousigi Hub GUI")
-        if not ng then return nil end
-        return ng:FindFirstChild("input-checkbox-Disable Auto Joiners", true)
+    local function FindNousigiDisableCheckbox()
+        local ng = CoreGui:FindFirstChild("RobloxGui") and CoreGui.RobloxGui:FindFirstChild("Nousigi Hub GUI")
+        if not ng and type(gethui) == "function" then
+            local okH, hui = pcall(gethui)
+            if okH and hui then ng = hui:FindFirstChild("Nousigi Hub GUI") end
+        end
+        if not ng then ng = CoreGui:FindFirstChild("Nousigi Hub GUI", true) end
+        if not ng then return nil, nil end
+        local cb = ng:FindFirstChild("input-checkbox-Disable Auto Joiners", true)
+        if not cb then return nil, nil end
+        local btn = cb:FindFirstChild("checkbox-btn", true)
+        local boxChecked = cb:FindFirstChild("checkbox-box-checked", true)
+        return btn, boxChecked
     end
 
-    local function getNousigiDisableState()
-        local tbl = findNousigiSettingsTable()
+    local function FireNousigiCheckboxBtn(btn)
+        if not btn then return false end
+        if type(firesignal) == "function" then
+            for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
+                local okS, sig = pcall(function() return btn[sigName] end)
+                if okS and sig then
+                    local hasConn = true
+                    if type(getconnections) == "function" then
+                        local okC, cs = pcall(getconnections, sig)
+                        hasConn = (okC and type(cs) == "table" and #cs > 0)
+                    end
+                    if hasConn then
+                        pcall(firesignal, sig)
+                        return true
+                    end
+                end
+            end
+        end
+        if type(getconnections) == "function" then
+            for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
+                local okS, sig = pcall(function() return btn[sigName] end)
+                if okS and sig then
+                    local okC, cs = pcall(getconnections, sig)
+                    if okC and type(cs) == "table" and #cs > 0 then
+                        for _, c in ipairs(cs) do pcall(function() c:Fire() end) end
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function GetNousigiDisableState()
+        local tbl = FindNousigiAutoJoinSetting()
         if tbl then
             return tbl["Disable Auto Joiners"] == true, true
         end
-        local cb = findNousigiDisableCheckbox()
-        if cb then
-            local check = cb:FindFirstChild("check", true)
-            if check and check:IsA("GuiObject") then
-                return check.Visible == true, true
-            end
+        local _, boxChecked = FindNousigiDisableCheckbox()
+        if boxChecked then
+            return boxChecked.BackgroundTransparency < 0.5, true
         end
         return false, false
     end
 
-    local function setNousigiDisableJoiners(targetBool)
-        local cur, found = getNousigiDisableState()
+    local function SetNousigiDisableState(targetBool)
+        local cur, found = GetNousigiDisableState()
         if not found then return false end
         if cur == targetBool then return true end
 
-        local cb = findNousigiDisableCheckbox()
-        if cb then
-            local fired = false
-            if type(firesignal) == "function" then
-                pcall(function() firesignal(cb.Activated); fired = true end)
-                if not fired then pcall(function() firesignal(cb.MouseButton1Click); fired = true end) end
-            elseif type(getconnections) == "function" then
-                for _, sig in ipairs({ cb.Activated, cb.MouseButton1Click }) do
-                    local okC, conns = pcall(getconnections, sig)
-                    if okC and type(conns) == "table" and #conns > 0 then
-                        for _, c in ipairs(conns) do pcall(function() c:Fire() end); fired = true end
-                        if fired then break end
-                    end
-                end
+        local btn = select(1, FindNousigiDisableCheckbox())
+        if btn and FireNousigiCheckboxBtn(btn) then
+            task.wait(0.2)
+            local afterCur = select(1, GetNousigiDisableState())
+            if afterCur == targetBool then
+                return true
             end
-            if fired then task.wait(0.2) end
         end
 
-        local tbl = findNousigiSettingsTable()
-        if tbl then tbl["Disable Auto Joiners"] = targetBool end
-        local after = getNousigiDisableState()
-        return after == targetBool
+        local tbl = FindNousigiAutoJoinSetting()
+        if tbl then
+            tbl["Disable Auto Joiners"] = targetBool
+            return true
+        end
+        return false
     end
 
-    local function patchNousigiConfigFileFalse()
+    local function RestoreNousigiDiskFlag()
         if type(isfile) ~= "function" or type(readfile) ~= "function" or type(writefile) ~= "function" then return end
         local p = "Nousigi Hub/" .. userName .. "_AnimeAdventures.json"
-        local okEx, ex = pcall(isfile, p)
-        if not (okEx and ex) then return end
-        local okR, raw = pcall(readfile, p)
-        if okR and type(raw) == "string" and raw:find('"Disable Auto Joiners"%s*:%s*true') then
-            local fixed = raw:gsub('("Disable Auto Joiners"%s*:%s*)true', '%1false', 1)
-            pcall(writefile, p, fixed)
-        end
-    end
-
-    local activeGuard = false
-    local function pauseNousigi()
-        local st = readState()
-        local cur, found = getNousigiDisableState()
-        if found and cur == true and st.NousigiPausedByUs ~= true then
-            log("Nousigi Disable Auto Joiners da bat san boi nguoi dung -> giu nguyen.")
-            return
-        end
-        st.NousigiPausedByUs = true
-        writeState(st)
-        activeGuard = true
-        setNousigiDisableJoiners(true)
-
-        -- Canh giu nhe phong truong hop Nousigi load cham hon script 1-6s
-        task.spawn(function()
-            local deadline = os.clock() + 20
-            while activeGuard and isAlive() and os.clock() < deadline do
-                local c, f = getNousigiDisableState()
-                if f and not c then
-                    setNousigiDisableJoiners(true)
+        pcall(function()
+            if isfile(p) then
+                local raw = readfile(p)
+                if type(raw) == "string" and raw:find('"Disable Auto Joiners"%s*:%s*true') then
+                    local fixed = raw:gsub('("Disable Auto Joiners"%s*:%s*)true', '%1false', 1)
+                    writefile(p, fixed)
                 end
-                task.wait(0.4)
             end
         end)
     end
 
-    local function resumeNousigi()
-        activeGuard = false
-        local st = readState()
-        if st.NousigiPausedByUs ~= true then return end
-        local deadline = os.clock() + 12
-        while isAlive() and os.clock() < deadline do
-            local cur, found = getNousigiDisableState()
-            if found then
-                if cur then setNousigiDisableJoiners(false) end
-                break
+    local function ApplyNousigiPauseNow()
+        if not nousigiPauseHeld or not Config.PauseNousigiJoiners then return false end
+        local cur, found = GetNousigiDisableState()
+        if not found then return false end
+        if not cur then
+            if not Config.NousigiPausedByUs then
+                Config.NousigiPausedByUs = true
+                SaveConfig()
             end
-            task.wait(0.5)
+            return SetNousigiDisableState(true)
         end
-        patchNousigiConfigFileFalse()
-        st.NousigiPausedByUs = false
-        writeState(st)
-        log("Da tat Disable Auto Joiners -> tra quyen lai cho Nousigi!")
+        return true
     end
 
-    -- Neu vua vao man choi (khong phai Sanh): dam bao khoi phuc Nousigi neu lan truoc crash o Sanh, roi dung.
-    if game.PlaceId ~= LOBBY_PLACE_ID then
-        local st = readState()
-        if st.NousigiPausedByUs == true then
-            resumeNousigi()
+    local function AcquireNousigiPause()
+        if not Config.PauseNousigiJoiners or not IsLobby() then return end
+        nousigiPauseHeld = true
+        nousigiPauseToken += 1
+        local myTok = nousigiPauseToken
+        ApplyNousigiPauseNow()
+
+        task.spawn(function()
+            while Gui.Parent and isAlive() and nousigiPauseHeld and nousigiPauseToken == myTok and IsLobby() do
+                ApplyNousigiPauseNow()
+                task.wait(0.25)
+            end
+        end)
+    end
+
+    local function ReleaseNousigiPause()
+        nousigiPauseHeld = false
+        nousigiPauseToken += 1
+        if not Config.NousigiPausedByUs then return end
+        local okDone = SetNousigiDisableState(false)
+        if okDone then
+            RestoreNousigiDiskFlag()
+            Config.NousigiPausedByUs = false
+            SaveConfig()
+        else
+            task.spawn(function()
+                local dl = os.clock() + 12
+                while os.clock() < dl and Config.NousigiPausedByUs and not nousigiPauseHeld do
+                    if SetNousigiDisableState(false) then
+                        RestoreNousigiDiskFlag()
+                        Config.NousigiPausedByUs = false
+                        SaveConfig()
+                        return
+                    end
+                    task.wait(0.4)
+                end
+            end)
         end
+    end
+
+    Gui.Destroying:Connect(function()
+        for _, c in ipairs(uiConns) do pcall(function() c:Disconnect() end) end
+        pcall(ReleaseNousigiPause)
+    end)
+
+    pcall(function()
+        lp.OnTeleport:Connect(function(state)
+            if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+                if Config.NousigiPausedByUs then
+                    nousigiPauseHeld = false
+                    nousigiPauseToken += 1
+                    local tbl = FindNousigiAutoJoinSetting()
+                    local btn = select(1, FindNousigiDisableCheckbox())
+                    if btn and (not tbl or tbl["Disable Auto Joiners"] == true) then
+                        FireNousigiCheckboxBtn(btn)
+                    end
+                    if tbl then tbl["Disable Auto Joiners"] = false end
+                    RestoreNousigiDiskFlag()
+                    Config.NousigiPausedByUs = false
+                    SaveConfig()
+                end
+            end
+        end)
+    end)
+
+    -- Neu dang o trong tran (khong phai Sanh): khoi phuc Nousigi neu lan truoc crash, giu UI thu gon thanh logo
+    if not IsLobby() then
+        if Config.NousigiPausedByUs then
+            ReleaseNousigiPause()
+        end
+        SetStatus("Dang o trong tran -> cho ve Sanh de kiem tra.", Theme.Muted)
         return
     end
-
-    log("Bat dau chay tren acc '" .. userName .. "'" .. (isDryRun() and " [DRY-RUN]" or "") .. "...")
 
     -- ===== HELPERS DOC DU LIEU GAME & GOI REMOTE =====
     local endpoints = ReplicatedStorage:WaitForChild("endpoints", 25)
     local c2s = endpoints and endpoints:WaitForChild("client_to_server", 15)
     if not c2s then
-        log("Khong tim thay endpoints.client_to_server -> dung.")
+        SetStatus("Khong tim thay endpoints.client_to_server!", Theme.Red)
         return
     end
 
-    local Loader = nil
     local traitCore = nil
     pcall(function()
-        Loader = require(ReplicatedStorage:WaitForChild("src", 15):WaitForChild("Loader", 10))
+        local Loader = require(ReplicatedStorage:WaitForChild("src", 15):WaitForChild("Loader", 10))
         traitCore = Loader.load_core_service(script, "TraitServiceCore")
     end)
 
@@ -443,15 +851,11 @@ task.spawn(function()
         return rk, pct
     end
 
-    local function fmtPct(p)
-        local n = tonumber(p) or 0
-        return string.format("%s%.1f%%", n >= 0 and "+" or "", n)
-    end
-
     local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, pearlsLeft)
+        if not Config.SendWebhook then return end
         local url = getWebhookUrl()
         if url == "" or not httpReq then
-            log("Bo qua Webhook (chua cau hinh AA_EVOL_WEBHOOK hoac thieu http request).")
+            print("[AA-AutoEvol] Bo qua Webhook (chua cau hinh AA_EVOL_WEBHOOK hoac thieu http request).")
             return
         end
 
@@ -461,28 +865,22 @@ task.spawn(function()
         local gS, pS = calcUnitStatRank(uid, "speed_stat",   ts.speed_stat)
         local gR, pR = calcUnitStatRank(uid, "range_stat",   ts.range_stat)
 
-        local oD = GRADE_ORDER[gD] or 0
-        local oS = GRADE_ORDER[gS] or 0
-        local oR = GRADE_ORDER[gR] or 0
-        local bestOrd = math.max(oD, oS, oR)
+        local bestOrd = math.max(GRADE_ORDER[gD] or 0, GRADE_ORDER[gS] or 0, GRADE_ORDER[gR] or 0)
         local isHigh = bestOrd >= 12 -- S+ (12), SS (13), SSS (14)
 
         local color = 0x64748B
         local titleTag = ""
         if bestOrd >= 14 then
-            color = 0xFACC15
-            titleTag = " [SSS!]"
+            color = 0xFACC15; titleTag = " [SSS!]"
         elseif bestOrd >= 13 then
-            color = 0x22D3EE
-            titleTag = " [SS!]"
+            color = 0x22D3EE; titleTag = " [SS!]"
         elseif bestOrd >= 12 then
-            color = 0x818CF8
-            titleTag = " [S+!]"
+            color = 0x818CF8; titleTag = " [S+!]"
         end
 
         local pingId = getPingUserId()
         local contentStr = (isHigh and pingId ~= "") and ("<@" .. pingId .. "> Ra stat cao tu **S+** tro len!") or ""
-        local shinyTag = (unitObj.shiny == true) and " ✨ [Shiny]" or ""
+        local shinyTag = (unitObj.shiny == true) and " [Shiny]" or ""
         local td = tonumber(unitObj.total_takedowns) or 0
 
         local payload = {
@@ -495,9 +893,9 @@ task.spawn(function()
                     { name = "Tai khoan",  value = "**" .. userName .. "**", inline = true },
                     { name = "Takedowns",  value = tostring(td),             inline = true },
                     { name = "Stat Cubes", value = tostring(cubesLeft),      inline = true },
-                    { name = "⚔️ DMG",     value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
-                    { name = "⏱️ SPA",     value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
-                    { name = "🎯 RNG",     value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
+                    { name = "DMG",        value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
+                    { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
+                    { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
                 },
                 footer = { text = string.format("Summer Pearls con lai: %d", pearlsLeft) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -516,342 +914,312 @@ task.spawn(function()
             })
         end)
         if okH and type(resp) == "table" and tonumber(resp.StatusCode) and tonumber(resp.StatusCode) < 300 then
-            log(string.format("Da gui Webhook (%s | DMG %s %s | SPA %s %s | RNG %s %s | Ping=%s)",
+            print(string.format("[AA-AutoEvol] Da gui Webhook (%s | DMG %s %s | SPA %s %s | RNG %s %s | Ping=%s)",
                 targetInfo.evolvedName, gD, fmtPct(pD), gS, fmtPct(pS), gR, fmtPct(pR), tostring(isHigh)))
         else
-            log("Gui Webhook that bai: " .. tostring(type(resp) == "table" and resp.StatusCode or resp))
+            print("[AA-AutoEvol] Gui Webhook that bai: " .. tostring(type(resp) == "table" and resp.StatusCode or resp))
         end
     end
 
-    -- ===== CHO LOAD DU DU LIEU COLLECTION + INVENTORY =====
-    local session, col = nil, nil
-    local loadDeadline = os.clock() + 45
-    while isAlive() and os.clock() < loadDeadline do
-        session, col = findSessionAndCollection()
-        if session and col and type(col.owned_units) == "table" and next(col.owned_units) ~= nil and type(col.equipped_units) == "table" then
-            break
+    -- ===== PIPELINE CHINH (CO THE CHAY TU DONG HOAC BAM NUT TREN UI) =====
+    local isRunning = false
+
+    local function runCheck(manualTrigger)
+        if isRunning or not isAlive() then return end
+        if not IsLobby() then
+            SetStatus("Chi chay duoc o Sanh (Lobby)!", Theme.Gold)
+            return
         end
-        task.wait(0.5)
-    end
-    if not (session and col and type(col.owned_units) == "table" and type(col.equipped_units) == "table") then
-        log("Het thoi gian cho load Collection/Inventory -> dung.")
-        return
-    end
-
-    -- Cho them 1.5s de Nousigi / UI on dinh
-    task.wait(1.5)
-    if not isAlive() then return end
-
-    local dry = isDryRun()
-
-    -- LUON doc bang live (AA thay the reference moi cho equipped_units / owned_units sau moi thao tac!)
-    local function getColData()
-        if session and type(session.collection) == "table" and type(session.collection.collection_profile_data) == "table" then
-            return session.collection.collection_profile_data
+        if not manualTrigger and not Config.Enabled then
+            SetStatus("Dang tat Auto Evol Stat (bat cong tac de chay).", Theme.Muted)
+            if Config.NousigiPausedByUs then ReleaseNousigiPause() end
+            return
         end
-        return col
-    end
 
-    local function getOwned()
-        local c = getColData()
-        return (type(c) == "table" and type(c.owned_units) == "table") and c.owned_units or {}
-    end
+        isRunning = true
+        RunBtn.Text = "... Dang xu ly ..."
+        RunBtn.BackgroundColor3 = Theme.Border
 
-    local function getEquipped()
-        local c = getColData()
-        return (type(c) == "table" and type(c.equipped_units) == "table") and c.equipped_units or {}
-    end
+        local dry = isDryRun()
 
-    local function findEquippedSlotOf(targetUuid)
-        local eq = getEquipped()
-        for _, s in ipairs({ "1", "2", "3", "4", "5", "6" }) do
-            if eq[s] == targetUuid then return s end
+        -- Bat khoa Disable Auto Joiners cua Nousigi ngay khi bat dau check de Nousigi khong TP som!
+        if not dry and Config.PauseNousigiJoiners then
+            SetStatus("Dang bat Disable Auto Joiners tren Nousigi...", Theme.Gold)
+            AcquireNousigiPause()
+            task.wait(0.25)
         end
-        return nil
-    end
 
-    -- Tap UUID dang nam o Slot 1, 2, 3 -> TUYET DOI KHONG DUNG VAO!
-    local protectedUuids = {}
-    do
-        local eq0 = getEquipped()
-        for _, s in ipairs({ "1", "2", "3" }) do
-            local u = eq0[s]
-            if type(u) == "string" and u ~= "" then
-                protectedUuids[u] = true
+        local okExec, errExec = xpcall(function()
+            local session, col = nil, nil
+            local loadDeadline = os.clock() + 45
+            while isAlive() and os.clock() < loadDeadline do
+                session, col = findSessionAndCollection()
+                if session and col and type(col.owned_units) == "table" and next(col.owned_units) ~= nil and type(col.equipped_units) == "table" then
+                    break
+                end
+                task.wait(0.4)
             end
-        end
-    end
-
-    local function isUnitLocked(u)
-        return SKIP_LOCKED_UNITS and (u._locked == true or u.locked == true)
-    end
-
-    local function findTargetMetaByUnitId(unitId)
-        for _, t in ipairs(TARGETS) do
-            if t.unitId == unitId then return t end
-        end
-        return nil
-    end
-
-    local function isServerEvolveReady(targetUuid)
-        local okR, resR = invokeRemote("get_evolve_ready_units")
-        if not okR or type(resR) ~= "table" then
-            return true, "fallback" -- neu remote loi tam thoi thi khong chan oan
-        end
-        for _, id in pairs(resR) do
-            if tostring(id) == tostring(targetUuid) then
-                return true, "verified"
+            if not (session and col and type(col.owned_units) == "table" and type(col.equipped_units) == "table") then
+                SetStatus("Het thoi gian cho load Collection/Inventory!", Theme.Red)
+                return
             end
-        end
-        return false, "not_ready"
-    end
 
-    local function collectReadyQueue()
-        local owned = getOwned()
-        local equipped = getEquipped()
-        local q = {}
-        local seen = {}
-        for _, slotKey in ipairs({ "4", "5", "6" }) do
-            local uuid = equipped[slotKey]
-            local u = uuid and owned[uuid] or nil
-            if type(u) == "table" and not protectedUuids[uuid] and not isUnitLocked(u) then
-                local meta = findTargetMetaByUnitId(u.unit_id)
-                local td = tonumber(u.total_takedowns) or 0
-                if meta and td >= MIN_TAKEDOWNS then
-                    seen[uuid] = true
-                    table.insert(q, { uuid = uuid, meta = meta, td = td })
+            -- LUON doc bang live (AA thay reference moi cho equipped_units / owned_units sau moi thao tac!)
+            local function getColData()
+                if session and type(session.collection) == "table" and type(session.collection.collection_profile_data) == "table" then
+                    return session.collection.collection_profile_data
+                end
+                return col
+            end
+            local function getOwned()
+                local c = getColData()
+                return (type(c) == "table" and type(c.owned_units) == "table") and c.owned_units or {}
+            end
+            local function getEquipped()
+                local c = getColData()
+                return (type(c) == "table" and type(c.equipped_units) == "table") and c.equipped_units or {}
+            end
+            local function findEquippedSlotOf(targetUuid)
+                local eq = getEquipped()
+                for _, s in ipairs({ "1", "2", "3", "4", "5", "6" }) do
+                    if eq[s] == targetUuid then return s end
+                end
+                return nil
+            end
+
+            -- Bao ve tuyet doi Slot 1, 2, 3
+            local protectedUuids = {}
+            do
+                local eq0 = getEquipped()
+                for _, s in ipairs({ "1", "2", "3" }) do
+                    local u = eq0[s]
+                    if type(u) == "string" and u ~= "" then protectedUuids[u] = true end
                 end
             end
-        end
-        for k, u in pairs(owned) do
-            if type(u) == "table" then
-                local uuid = tostring(u.uuid or k)
-                if not seen[uuid] and not protectedUuids[uuid] and not isUnitLocked(u) then
-                    local meta = findTargetMetaByUnitId(u.unit_id)
-                    local td = tonumber(u.total_takedowns) or 0
-                    if meta and td >= MIN_TAKEDOWNS then
-                        seen[uuid] = true
-                        table.insert(q, { uuid = uuid, meta = meta, td = td })
+
+            local function isUnitLocked(u)
+                return SKIP_LOCKED_UNITS and (u._locked == true or u.locked == true)
+            end
+            local function findTargetMetaByUnitId(unitId)
+                for _, t in ipairs(TARGETS) do
+                    if t.unitId == unitId then return t end
+                end
+                return nil
+            end
+            local function isServerEvolveReady(targetUuid)
+                local okR, resR = invokeRemote("get_evolve_ready_units")
+                if not okR or type(resR) ~= "table" then return true, "fallback" end
+                for _, id in pairs(resR) do
+                    if tostring(id) == tostring(targetUuid) then return true, "verified" end
+                end
+                return false, "not_ready"
+            end
+
+            local function collectReadyQueue()
+                local owned = getOwned()
+                local equipped = getEquipped()
+                local q, seen = {}, {}
+                for _, slotKey in ipairs({ "4", "5", "6" }) do
+                    local uuid = equipped[slotKey]
+                    local u = uuid and owned[uuid] or nil
+                    if type(u) == "table" and not protectedUuids[uuid] and not isUnitLocked(u) then
+                        local meta = findTargetMetaByUnitId(u.unit_id)
+                        local td = tonumber(u.total_takedowns) or 0
+                        if meta and td >= MIN_TAKEDOWNS then
+                            seen[uuid] = true
+                            table.insert(q, { uuid = uuid, meta = meta, td = td })
+                        end
                     end
                 end
-            end
-        end
-        return q
-    end
-
-    local function pickBestUnevolved(unitId, excludeSet)
-        local owned = getOwned()
-        local bestUuid, bestTd = nil, -1
-        for k, u in pairs(owned) do
-            if type(u) == "table" and u.unit_id == unitId then
-                local uuid = tostring(u.uuid or k)
-                if not protectedUuids[uuid] and not (excludeSet and excludeSet[uuid]) and not isUnitLocked(u) then
-                    local td = tonumber(u.total_takedowns) or 0
-                    if td < MIN_TAKEDOWNS and td > bestTd then
-                        bestTd = td
-                        bestUuid = uuid
-                    end
-                end
-            end
-        end
-        return bestUuid, bestTd
-    end
-
-    local function planSlotEquips()
-        local owned = getOwned()
-        local equipped = getEquipped()
-        local keepByType = {}
-        for _, s in ipairs({ "4", "5", "6" }) do
-            local uuid = equipped[s]
-            local u = (type(uuid) == "string" and uuid ~= "") and owned[uuid] or nil
-            if type(u) == "table" then
-                local meta = findTargetMetaByUnitId(u.unit_id)
-                local td = tonumber(u.total_takedowns) or 0
-                if meta and td < MIN_TAKEDOWNS and not keepByType[meta.unitId] then
-                    keepByType[meta.unitId] = { slot = s, uuid = uuid, td = td }
-                end
-            end
-        end
-
-        local toEquip = {}
-        local usedPick = {}
-        for _, info in pairs(keepByType) do usedPick[info.uuid] = true end
-        for _, meta in ipairs(TARGETS) do
-            if not keepByType[meta.unitId] then
-                local candUuid, candTd = pickBestUnevolved(meta.unitId, usedPick)
-                if candUuid then
-                    usedPick[candUuid] = true
-                    table.insert(toEquip, { meta = meta, uuid = candUuid, td = candTd })
-                end
-            end
-        end
-        return keepByType, toEquip
-    end
-
-    local function unequipVerified(slotLabel, targetUuid)
-        for attempt = 1, 3 do
-            if not findEquippedSlotOf(targetUuid) then return true end
-            log(string.format("Dang thao Slot %s (%s)%s...", slotLabel, targetUuid, attempt > 1 and (" [thu lai #" .. attempt .. "]") or ""))
-            local okU, resU = invokeRemote("unequip_unit", targetUuid)
-            if not okU then
-                log("Loi thao Slot " .. slotLabel .. ": " .. tostring(resU))
-            end
-            local dead = os.clock() + 2.5
-            while os.clock() < dead do
-                if not findEquippedSlotOf(targetUuid) then
-                    task.wait(0.65) -- cooldown server de tranh bi bo qua o lenh tiep theo
-                    return true
-                end
-                task.wait(0.15)
-            end
-            task.wait(0.75)
-        end
-        log("Khong the thao Slot " .. slotLabel .. " sau 3 lan thu.")
-        return false
-    end
-
-    local function equipVerified(item)
-        for attempt = 1, 3 do
-            if findEquippedSlotOf(item.uuid) then return true end
-            log(string.format("Dang trang bi %s (%d/%d takedowns)%s...",
-                item.meta.name, item.td, MIN_TAKEDOWNS, attempt > 1 and (" [thu lai #" .. attempt .. "]") or ""))
-            local okE, resE = invokeRemote("equip_unit", item.uuid)
-            if not okE then
-                log("Loi trang bi " .. item.meta.name .. ": " .. tostring(resE))
-            end
-            local dead = os.clock() + 2.5
-            while os.clock() < dead do
-                local placedSlot = findEquippedSlotOf(item.uuid)
-                if placedSlot then
-                    log(string.format("Da trang bi %s vao Slot %s!", item.meta.name, placedSlot))
-                    task.wait(0.65) -- cooldown server de tranh bi bo qua o lenh tiep theo
-                    return true
-                end
-                task.wait(0.15)
-            end
-            task.wait(0.75)
-        end
-        log("Khong the trang bi " .. item.meta.name .. " sau 3 lan thu.")
-        return false
-    end
-
-    -- Quet nhanh truoc de biet co viec thuc su can lam khong -> tranh khoa/mo Nousigi vo ich!
-    local preReady = collectReadyQueue()
-    local _, preEquip = planSlotEquips()
-    local preCubes = getItemCount(session, STAT_CUBE_ITEM_ID)
-    local prePearls = getSummerPearls()
-    local actionableReady = 0
-    if preCubes >= 1 then
-        for _, entry in ipairs(preReady) do
-            if getItemCount(session, entry.meta.itemId) >= 1 or prePearls >= entry.meta.itemCost then
-                actionableReady += 1
-            end
-        end
-    end
-
-    if actionableReady == 0 and #preEquip == 0 then
-        log(string.format("Khong co unit can evol (%d du td | Cubes: %d | Pearls: %d) va Slot 4-6 da toi uu -> giu nguyen Nousigi.",
-            #preReady, preCubes, prePearls))
-        if not dry and readState().NousigiPausedByUs == true then
-            resumeNousigi()
-        end
-        return
-    end
-
-    -- ===== CHI KHOA NOUSIGI KHI CO VIEC CAN LAM -> LUON MO KHOA LAI =====
-    if not dry then
-        pauseNousigi()
-        task.wait(0.35)
-    end
-
-    local function runPipeline()
-        -- --------------------------------------------------------------------
-        -- BUOC 1: QUET & EVOL CAC UNIT MUC TIEU DA DU >= 7,500 TAKEDOWNS
-        -- --------------------------------------------------------------------
-        local readyQueue = collectReadyQueue()
-        log(string.format("Tim thay %d unit chua evol da du >= %d takedowns | Stat Cubes: %d | Pearls: %d",
-            #readyQueue, MIN_TAKEDOWNS, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls()))
-
-        for _, entry in ipairs(readyQueue) do
-            if not isAlive() then break end
-            local uuid = entry.uuid
-            local meta = entry.meta
-            local uObj = getOwned()[uuid]
-            if type(uObj) == "table" and uObj.unit_id == meta.unitId then
-                local cubes = getItemCount(session, STAT_CUBE_ITEM_ID)
-                if cubes < 1 then
-                    log(string.format("[BO QUA] %s (%s) du %d takedowns nhung HET Stat Cube (0) -> KHONG evol!",
-                        meta.name, uuid, entry.td))
-                else
-                    -- Kiem tra / mua do evol neu chua co
-                    local hasItem = getItemCount(session, meta.itemId) >= 1
-                    if not hasItem then
-                        local pearls = getSummerPearls()
-                        if pearls < meta.itemCost then
-                            log(string.format("[BO QUA] %s thieu %s & khong du Summer Pearls (%d/%d).",
-                                meta.name, meta.itemName, pearls, meta.itemCost))
-                        elseif dry then
-                            log(string.format("[DRY-RUN] Se mua 1x %s (%s) gia %d Pearls.", meta.itemName, meta.itemId, meta.itemCost))
-                            hasItem = true
-                        else
-                            log(string.format("Dang mua 1x %s (%s)...", meta.itemName, meta.itemId))
-                            local okBuy, resBuy = invokeRemote("buy_item_generic", meta.itemId, "event", "event_shop", "1")
-                            if not okBuy then
-                                log("Loi mua " .. meta.itemName .. ": " .. tostring(resBuy))
-                            else
-                                local wDead = os.clock() + 5
-                                while os.clock() < wDead do
-                                    if getItemCount(session, meta.itemId) >= 1 then hasItem = true; break end
-                                    task.wait(0.25)
-                                end
+                for k, u in pairs(owned) do
+                    if type(u) == "table" then
+                        local uuid = tostring(u.uuid or k)
+                        if not seen[uuid] and not protectedUuids[uuid] and not isUnitLocked(u) then
+                            local meta = findTargetMetaByUnitId(u.unit_id)
+                            local td = tonumber(u.total_takedowns) or 0
+                            if meta and td >= MIN_TAKEDOWNS then
+                                seen[uuid] = true
+                                table.insert(q, { uuid = uuid, meta = meta, td = td })
                             end
                         end
                     end
+                end
+                return q
+            end
 
-                    if hasItem then
-                        if dry then
-                            log(string.format("[DRY-RUN] Se Roll All (1 Stat Cube) + Evol %s (%s) -> gui Webhook.", meta.name, uuid))
-                        else
-                            -- Xac nhan voi server unit da san sang evol truoc khi ton Stat Cube!
-                            local srvReady = isServerEvolveReady(uuid)
-                            if not srvReady then
-                                task.wait(0.5)
-                                srvReady = isServerEvolveReady(uuid)
+            local function pickBestUnevolved(unitId, excludeSet)
+                local owned = getOwned()
+                local bestUuid, bestTd = nil, -1
+                for k, u in pairs(owned) do
+                    if type(u) == "table" and u.unit_id == unitId then
+                        local uuid = tostring(u.uuid or k)
+                        if not protectedUuids[uuid] and not (excludeSet and excludeSet[uuid]) and not isUnitLocked(u) then
+                            local td = tonumber(u.total_takedowns) or 0
+                            if td < MIN_TAKEDOWNS and td > bestTd then
+                                bestTd = td
+                                bestUuid = uuid
                             end
-                            if not srvReady then
-                                log(string.format("[BO QUA] Server bao %s (%s) chua san sang evol -> KHONG ton Stat Cube!", meta.name, uuid))
+                        end
+                    end
+                end
+                return bestUuid, bestTd
+            end
+
+            local function planSlotEquips()
+                local owned = getOwned()
+                local equipped = getEquipped()
+                local keepByType = {}
+                for _, s in ipairs({ "4", "5", "6" }) do
+                    local uuid = equipped[s]
+                    local u = (type(uuid) == "string" and uuid ~= "") and owned[uuid] or nil
+                    if type(u) == "table" then
+                        local meta = findTargetMetaByUnitId(u.unit_id)
+                        local td = tonumber(u.total_takedowns) or 0
+                        if meta and td < MIN_TAKEDOWNS and not keepByType[meta.unitId] then
+                            keepByType[meta.unitId] = { slot = s, uuid = uuid, td = td }
+                        end
+                    end
+                end
+                local toEquip, usedPick = {}, {}
+                for _, info in pairs(keepByType) do usedPick[info.uuid] = true end
+                for _, meta in ipairs(TARGETS) do
+                    if not keepByType[meta.unitId] then
+                        local candUuid, candTd = pickBestUnevolved(meta.unitId, usedPick)
+                        if candUuid then
+                            usedPick[candUuid] = true
+                            table.insert(toEquip, { meta = meta, uuid = candUuid, td = candTd })
+                        end
+                    end
+                end
+                return keepByType, toEquip
+            end
+
+            local function unequipVerified(slotLabel, targetUuid)
+                for attempt = 1, 3 do
+                    if not findEquippedSlotOf(targetUuid) then return true end
+                    SetStatus(string.format("Dang thao Slot %s%s...", slotLabel, attempt > 1 and (" (#" .. attempt .. ")") or ""), Theme.Accent)
+                    invokeRemote("unequip_unit", targetUuid)
+                    local dead = os.clock() + 2.5
+                    while os.clock() < dead do
+                        if not findEquippedSlotOf(targetUuid) then
+                            task.wait(0.65)
+                            return true
+                        end
+                        task.wait(0.15)
+                    end
+                    task.wait(0.75)
+                end
+                return false
+            end
+
+            local function equipVerified(item)
+                for attempt = 1, 3 do
+                    if findEquippedSlotOf(item.uuid) then return true end
+                    SetStatus(string.format("Dang trang bi %s (%d/%d)%s...",
+                        item.meta.name, item.td, MIN_TAKEDOWNS, attempt > 1 and (" (#" .. attempt .. ")") or ""), Theme.Accent)
+                    invokeRemote("equip_unit", item.uuid)
+                    local dead = os.clock() + 2.5
+                    while os.clock() < dead do
+                        local placedSlot = findEquippedSlotOf(item.uuid)
+                        if placedSlot then
+                            print(string.format("[AA-AutoEvol] Da trang bi %s vao Slot %s!", item.meta.name, placedSlot))
+                            task.wait(0.65)
+                            return true
+                        end
+                        task.wait(0.15)
+                    end
+                    task.wait(0.75)
+                end
+                return false
+            end
+
+            -- BUOC 1: QUET & EVOL CAC UNIT MUC TIEU DA DU >= 7,500 TAKEDOWNS
+            local readyQueue = collectReadyQueue()
+            local evolvedCount = 0
+            local skippedNoCube = 0
+            print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes: %d | Pearls: %d",
+                #readyQueue, MIN_TAKEDOWNS, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls()))
+
+            for _, entry in ipairs(readyQueue) do
+                if not isAlive() then break end
+                local uuid = entry.uuid
+                local meta = entry.meta
+                local uObj = getOwned()[uuid]
+                if type(uObj) == "table" and uObj.unit_id == meta.unitId then
+                    local cubes = getItemCount(session, STAT_CUBE_ITEM_ID)
+                    if Config.AutoRollBeforeEvol and cubes < 1 then
+                        skippedNoCube += 1
+                        SetStatus(string.format("Bo qua %s (%d td): Het Stat Cube (0)!", meta.name, entry.td), Theme.Gold)
+                    else
+                        local hasItem = getItemCount(session, meta.itemId) >= 1
+                        if not hasItem and Config.AutoBuyItem then
+                            local pearls = getSummerPearls()
+                            if pearls < meta.itemCost then
+                                SetStatus(string.format("Thieu Pearls mua %s (%d/%d).", meta.itemName, pearls, meta.itemCost), Theme.Gold)
+                            elseif dry then
+                                print(string.format("[AA-AutoEvol] [DRY-RUN] Se mua %s (%d Pearls).", meta.itemName, meta.itemCost))
+                                hasItem = true
                             else
-                                -- 1. Roll All 1 lan truoc khi Evol
-                                log(string.format("Dang Roll All 1 lan cho %s...", meta.name))
-                                local okRoll, resRoll = invokeRemote("reroll_base_stats_all", uuid)
-                                if not okRoll then
-                                    log("Loi Roll All cho " .. meta.name .. ": " .. tostring(resRoll) .. " -> bo qua Evol de an toan!")
+                                SetStatus(string.format("Dang mua 1x %s...", meta.itemName), Theme.Accent)
+                                local okBuy, resBuy = invokeRemote("buy_item_generic", meta.itemId, "event", "event_shop", "1")
+                                if okBuy then
+                                    local wDead = os.clock() + 5
+                                    while os.clock() < wDead do
+                                        if getItemCount(session, meta.itemId) >= 1 then hasItem = true; break end
+                                        task.wait(0.25)
+                                    end
                                 else
-                                    task.wait(0.75)
-                                    -- 2. Evol unit
-                                    log(string.format("Dang Evol %s -> %s...", meta.name, meta.evolvedName))
-                                    local okEv, resEv = invokeRemote("evolve_unit", uuid)
-                                    if not okEv then
-                                        log("Loi Evol " .. meta.name .. ": " .. tostring(resEv))
-                                    else
-                                        -- Cho server cap nhat unit_id thanh evolvedId (doc live tu getOwned())
-                                        local evolvedOk = false
-                                        local eDead = os.clock() + 6
-                                        while os.clock() < eDead do
-                                            local curU = getOwned()[uuid]
-                                            if type(curU) == "table" and curU.unit_id == meta.evolvedId then
-                                                evolvedOk = true
-                                                uObj = curU
-                                                break
-                                            end
-                                            task.wait(0.25)
-                                        end
-                                        if evolvedOk then
-                                            log("Evol thanh cong " .. meta.evolvedName .. "!")
-                                            sendEvolWebhook(meta, uObj, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls())
-                                            task.wait(0.65)
+                                    SetStatus("Loi mua " .. meta.itemName .. ": " .. tostring(resBuy), Theme.Red)
+                                end
+                            end
+                        end
+
+                        if hasItem then
+                            if dry then
+                                print(string.format("[AA-AutoEvol] [DRY-RUN] Se Roll All + Evol %s (%s).", meta.name, uuid))
+                            else
+                                local srvReady = isServerEvolveReady(uuid)
+                                if not srvReady then
+                                    task.wait(0.5)
+                                    srvReady = isServerEvolveReady(uuid)
+                                end
+                                if not srvReady then
+                                    SetStatus(string.format("Server bao %s chua san sang evol -> bo qua.", meta.name), Theme.Gold)
+                                else
+                                    local rollOk = true
+                                    if Config.AutoRollBeforeEvol then
+                                        SetStatus(string.format("Dang Roll All 1 lan cho %s...", meta.name), Theme.Accent)
+                                        local okRoll, resRoll = invokeRemote("reroll_base_stats_all", uuid)
+                                        if not okRoll then
+                                            rollOk = false
+                                            SetStatus("Loi Roll All " .. meta.name .. ": " .. tostring(resRoll), Theme.Red)
                                         else
-                                            log("Khong thay xac nhan unit_id sau Evol cho " .. meta.name .. " (" .. uuid .. ").")
+                                            task.wait(0.75)
+                                        end
+                                    end
+                                    if rollOk then
+                                        SetStatus(string.format("Dang Evol %s -> %s...", meta.name, meta.evolvedName), Theme.Accent)
+                                        local okEv, resEv = invokeRemote("evolve_unit", uuid)
+                                        if okEv then
+                                            local evolvedOk = false
+                                            local eDead = os.clock() + 6
+                                            while os.clock() < eDead do
+                                                local curU = getOwned()[uuid]
+                                                if type(curU) == "table" and curU.unit_id == meta.evolvedId then
+                                                    evolvedOk = true
+                                                    uObj = curU
+                                                    break
+                                                end
+                                                task.wait(0.25)
+                                            end
+                                            if evolvedOk then
+                                                evolvedCount += 1
+                                                SetStatus("Evol thanh cong " .. meta.evolvedName .. "!", Theme.Green)
+                                                sendEvolWebhook(meta, uObj, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls())
+                                                task.wait(0.65)
+                                            end
+                                        else
+                                            SetStatus("Loi Evol " .. meta.name .. ": " .. tostring(resEv), Theme.Red)
                                         end
                                     end
                                 end
@@ -860,75 +1228,84 @@ task.spawn(function()
                     end
                 end
             end
-        end
 
-        -- --------------------------------------------------------------------
-        -- BUOC 2: AUTO EQUIP 3 SLOT CUOI (4, 5, 6) — MOI LOAI 1 CON CHUA EVOL
-        -- Giu nguyen Slot 1, 2, 3. Khong du 3 loai -> co loai nao gan loai do.
-        -- --------------------------------------------------------------------
-        local keepByType, toEquip = planSlotEquips()
-        for _, meta in ipairs(TARGETS) do
-            if keepByType[meta.unitId] then
-                log(string.format("Giu nguyen %s (Slot %s | %d/%d takedowns).",
-                    meta.name, keepByType[meta.unitId].slot, keepByType[meta.unitId].td, MIN_TAKEDOWNS))
-            else
-                local hasCand = false
-                for _, item in ipairs(toEquip) do
-                    if item.meta.unitId == meta.unitId then hasCand = true; break end
-                end
-                if not hasCand then
-                    log("Khong con con " .. meta.name .. " chua evol (< " .. MIN_TAKEDOWNS .. " takedowns) trong tui.")
-                end
-            end
-        end
-
-        if #toEquip > 0 then
-            -- Thao cac con o Slot 4, 5, 6 KHONG nam trong keepByType (chi thao dung so luong slot can cho toEquip!)
-            local eqNow = getEquipped()
-            local freeSlots = 0
-            local removable = {}
-            for _, s in ipairs({ "4", "5", "6" }) do
-                local uuid = eqNow[s]
-                if not uuid or uuid == "" then
-                    freeSlots += 1
-                else
-                    local isKept = false
-                    for _, kInfo in pairs(keepByType) do
-                        if kInfo.uuid == uuid then isKept = true; break end
+            -- BUOC 2: AUTO EQUIP 3 SLOT CUOI (4, 5, 6) — MOI LOAI 1 CON CHUA EVOL
+            if Config.AutoEquipSlots then
+                local keepByType, toEquip = planSlotEquips()
+                if #toEquip > 0 then
+                    local eqNow = getEquipped()
+                    local freeSlots, removable = 0, {}
+                    for _, s in ipairs({ "4", "5", "6" }) do
+                        local uuid = eqNow[s]
+                        if not uuid or uuid == "" then
+                            freeSlots += 1
+                        else
+                            local isKept = false
+                            for _, kInfo in pairs(keepByType) do
+                                if kInfo.uuid == uuid then isKept = true; break end
+                            end
+                            if not isKept then table.insert(removable, { slot = s, uuid = uuid }) end
+                        end
                     end
-                    if not isKept then
-                        table.insert(removable, { slot = s, uuid = uuid })
+                    local needFree = math.max(0, #toEquip - freeSlots)
+                    for i = 1, math.min(needFree, #removable) do
+                        local rem = removable[i]
+                        if dry then
+                            print(string.format("[AA-AutoEvol] [DRY-RUN] Se thao Slot %s (%s).", rem.slot, rem.uuid))
+                        else
+                            unequipVerified(rem.slot, rem.uuid)
+                        end
+                    end
+                    for _, item in ipairs(toEquip) do
+                        if dry then
+                            print(string.format("[AA-AutoEvol] [DRY-RUN] Se trang bi %s (%d/%d).", item.meta.name, item.td, MIN_TAKEDOWNS))
+                        else
+                            equipVerified(item)
+                        end
                     end
                 end
             end
 
-            local needFree = math.max(0, #toEquip - freeSlots)
-            for i = 1, math.min(needFree, #removable) do
-                local rem = removable[i]
-                if dry then
-                    log(string.format("[DRY-RUN] Se thao Slot %s (%s).", rem.slot, rem.uuid))
-                else
-                    unequipVerified(rem.slot, rem.uuid)
+            -- Cap nhat dong tom tat len StatusBox
+            local finalKeep = select(1, planSlotEquips())
+            local slotParts = {}
+            for _, meta in ipairs(TARGETS) do
+                local inf = finalKeep[meta.unitId]
+                if inf then
+                    table.insert(slotParts, string.format("S%s:%s(%d)", inf.slot, meta.name:sub(1, 5), inf.td))
                 end
             end
+            local cubesNow = getItemCount(session, STAT_CUBE_ITEM_ID)
+            local summary = string.format(
+                "Xong! Evol:%d | Cubes:%d | %s%s",
+                evolvedCount,
+                cubesNow,
+                #slotParts > 0 and table.concat(slotParts, " ") or "Het unit chua evol",
+                skippedNoCube > 0 and (" | Bo qua " .. skippedNoCube .. " (het Cube)") or ""
+            )
+            SetStatus(summary, Theme.Green)
+        end, debug.traceback)
 
-            for _, item in ipairs(toEquip) do
-                if dry then
-                    log(string.format("[DRY-RUN] Se trang bi %s (%s | %d/%d takedowns).", item.meta.name, item.uuid, item.td, MIN_TAKEDOWNS))
-                else
-                    equipVerified(item)
-                end
-            end
+        if not okExec then
+            SetStatus("Loi: " .. tostring(errExec), Theme.Red)
         end
+
+        if not dry then
+            ReleaseNousigiPause()
+        end
+
+        RunBtn.Text = ">  Kiem tra & Chay ngay"
+        RunBtn.BackgroundColor3 = Theme.Accent
+        isRunning = false
     end
 
-    local okRun, errRun = xpcall(runPipeline, debug.traceback)
-    if not okRun then
-        log("LOI trong luc chay: " .. tostring(errRun))
-    end
+    RunBtn.MouseButton1Click:Connect(function()
+        task.spawn(function() runCheck(true) end)
+    end)
 
-    if not dry then
-        resumeNousigi()
+    -- Cho 1.2s de UI + Nousigi on dinh roi chay tu dong o Sanh
+    task.wait(1.2)
+    if isAlive() then
+        runCheck(false)
     end
-    log("Hoan tat luot kiem tra tai Sanh!")
 end)
