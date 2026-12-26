@@ -45,7 +45,7 @@ local DEFAULT_WHITELIST = {
     "ILoveKafka209",
 }
 
-local DEFAULT_WEBHOOK_URL  = "https://discord.com/api/webhooks/1585789657030074389/FRLeVBS1NP5q5Ta2xoMPbUyxdtrF7IcZEv2jRQSIfaUa-P90ENROWZlKb5sU4Aq6B7Kj" -- Nen truyen qua getgenv().AA_EVOL_WEBHOOK de giu bi mat!
+local DEFAULT_WEBHOOK_URL  = "" -- Truyen qua getgenv().AA_EVOL_WEBHOOK (chi can 1 lan, script tu nho cuc bo theo acc)
 local DEFAULT_PING_USER_ID = "452715592558968842"
 local MIN_TAKEDOWNS        = 7500
 local SUMMER_BANNER_ID     = "Summer2026"
