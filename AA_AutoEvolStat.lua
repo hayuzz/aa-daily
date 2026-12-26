@@ -1,6 +1,7 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v1.1.0) — Anime Adventures Auto Farm 7500 Takedowns
--- & Auto Roll Stat Cube + Evolve + Discord Webhook + Re-Equip (Slots 4, 5, 6)
+-- AA_AutoEvolStat.lua (v1.2.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- & Auto Roll Stat Cube + Evolve + Auto Roll Summer2026 (< 1M Pearls)
+-- + Discord Webhook (S+ Ping + Test Button) + Re-Equip (Slots 4, 5, 6)
 -- + Compact Nousigi-Style Companion UI (chi bam vao logo tron moi bat/tat UI)
 --
 -- Chuc nang:
@@ -17,13 +18,19 @@
 --            Armored Crusader -> Crusader Sword (darkness_sword)
 --        + Xac nhan server san sang evol (get_evolve_ready_units) -> Roll All 1 lan
 --          (reroll_base_stats_all) -> Evol (evolve_unit) -> gui Discord Webhook
---          (ping <@UserId> neu co it nhat 1 dong tu S+ tro len: S+ / SS / SSS).
---   5. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3),
+--          (ping <@UserId> kem allowed_mentions neu co it nhat 1 dong tu S+ tro len: S+ / SS / SSS).
+--   5. Neu thieu bat ky loai nao trong 3 loai chua evol (1B) va Pearls >= 1,000,000:
+--      - Tu dong roll banner Summer2026 (10x = 1,500 Pearls) lien tuc cho toi khi Pearls
+--        tut xuong duoi 1,000,000 (2A) hoac tui unit day (dung an toan, giu nguyen setting
+--        Auto-Sell co san cua acc - 3B).
+--   6. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3),
 --      moi loai toi da 1 con chua evol; khong du 3 loai thi co loai nao gan loai do.
+--   7. Nut "Test Webhook Ping" ngay tren UI de kiem tra ping Discord truc tiep.
 --
 -- Cach dung (truyen Webhook qua getgenv() de khong lo link tren GitHub public):
 --   getgenv().AA_EVOL_WEBHOOK      = "https://discord.com/api/webhooks/..."
 --   getgenv().AA_EVOL_PING_USER_ID = "452715592558968842"
+--   getgenv().AA_EVOL_MIN_PEARLS   = 1000000 -- tuy chon (mac dinh 1,000,000 Pearls)
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/hayuzz/aa-daily/main/AA_AutoEvolStat.lua"))()
 -- ============================================================================
 
@@ -41,8 +48,13 @@ local DEFAULT_WHITELIST = {
 local DEFAULT_WEBHOOK_URL  = "https://discord.com/api/webhooks/1585789657030074389/FRLeVBS1NP5q5Ta2xoMPbUyxdtrF7IcZEv2jRQSIfaUa-P90ENROWZlKb5sU4Aq6B7Kj" -- Nen truyen qua getgenv().AA_EVOL_WEBHOOK de giu bi mat!
 local DEFAULT_PING_USER_ID = "452715592558968842"
 local MIN_TAKEDOWNS        = 7500
-local SKIP_LOCKED_UNITS    = true -- Khong dung vao unit da khoa PIN / auto-lock Unique
-local DRY_RUN              = false -- Dat true (hoac getgenv().AA_EVOL_DRY_RUN = true) de test khong ton tai nguyen
+local SUMMER_BANNER_ID     = "Summer2026"
+local SUMMER_COST_ONE      = 150
+local SUMMER_COST_TEN      = 1500
+local DEFAULT_MIN_PEARLS   = 1000000 -- Roll Summer2026 xuong duoi muc nay (< 1M Pearls)
+local DEFAULT_ROLL_DELAY   = 0.65    -- Giay nghi giua moi luot summon 10x
+local SKIP_LOCKED_UNITS    = true    -- Khong dung vao unit da khoa PIN / auto-lock Unique
+local DRY_RUN              = false   -- Dat true (hoac getgenv().AA_EVOL_DRY_RUN = true) de test khong ton tai nguyen
 
 local TARGETS = {
     {
@@ -123,14 +135,36 @@ local function isWhitelisted(playerName)
     return false
 end
 
-local function getWebhookUrl()
-    local env = getEnvTable()
-    return tostring(env.AA_EVOL_WEBHOOK or DEFAULT_WEBHOOK_URL or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local function sanitizeDiscordId(raw)
+    if raw == nil then return "" end
+    if type(raw) == "number" then
+        -- Snowflake 18 chu so vuot do chinh xac float64 -> tranh gui nham ID lech so cuoi!
+        local sNum = tostring(raw)
+        if sNum:find("[eE]") or #sNum > 15 then
+            warn("[AA-AutoEvol] AA_EVOL_PING_USER_ID phai de trong dau ngoac kep (string), VD: \"452715592558968842\"! Dang dung ID mac dinh.")
+            return ""
+        end
+        return sNum:gsub("[^%d]", "")
+    end
+    local digits = tostring(raw):gsub("[^%d]", "")
+    if #digits >= 15 and #digits <= 22 then
+        return digits
+    end
+    return ""
 end
 
-local function getPingUserId()
-    local env = getEnvTable()
-    return tostring(env.AA_EVOL_PING_USER_ID or DEFAULT_PING_USER_ID or ""):gsub("%s+", "")
+local function trimStr(s)
+    return tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function fmtPearlsShort(n)
+    local v = tonumber(n) or 0
+    if v >= 1000000 then
+        return string.format("%.2fM", v / 1000000)
+    elseif v >= 1000 then
+        return string.format("%.1fk", v / 1000)
+    end
+    return tostring(math.floor(v))
 end
 
 local function isDryRun()
@@ -192,9 +226,13 @@ task.spawn(function()
         PauseNousigiJoiners = true,
         AutoBuyItem         = true,
         AutoRollBeforeEvol  = true,
+        AutoRollSummer      = true,
         AutoEquipSlots      = true,
         SendWebhook         = true,
         NousigiPausedByUs   = false,
+        MinPearlsToKeep     = DEFAULT_MIN_PEARLS,
+        WebhookUrl          = "",
+        PingUserId          = "",
     }
 
     pcall(function()
@@ -219,6 +257,56 @@ task.spawn(function()
         if okE and type(raw) == "string" then
             pcall(writefile, CONFIG_FILE, raw)
         end
+    end
+
+    -- Dong bo Webhook & Ping User ID tu getgenv() vao Config cuc bo (nho luon cho lan sau)
+    do
+        local envNow = getEnvTable()
+        local changed = false
+        local envWh = trimStr(envNow.AA_EVOL_WEBHOOK)
+        if envWh ~= "" and envWh ~= Config.WebhookUrl then
+            Config.WebhookUrl = envWh
+            changed = true
+        end
+        local envPid = sanitizeDiscordId(envNow.AA_EVOL_PING_USER_ID)
+        if envPid ~= "" and envPid ~= Config.PingUserId then
+            Config.PingUserId = envPid
+            changed = true
+        end
+        if changed then SaveConfig() end
+    end
+
+    local function getWebhookUrl()
+        local env = getEnvTable()
+        local u = trimStr(env.AA_EVOL_WEBHOOK)
+        if u ~= "" then return u end
+        u = trimStr(Config.WebhookUrl)
+        if u ~= "" then return u end
+        return trimStr(DEFAULT_WEBHOOK_URL)
+    end
+
+    local function getPingUserId()
+        local env = getEnvTable()
+        local id = sanitizeDiscordId(env.AA_EVOL_PING_USER_ID)
+        if id ~= "" then return id end
+        id = sanitizeDiscordId(Config.PingUserId)
+        if id ~= "" then return id end
+        return sanitizeDiscordId(DEFAULT_PING_USER_ID)
+    end
+
+    local function getMinPearlsToKeep()
+        local env = getEnvTable()
+        local ev = tonumber(env.AA_EVOL_MIN_PEARLS)
+        if ev and ev >= 0 then return math.floor(ev) end
+        local cv = tonumber(Config.MinPearlsToKeep)
+        if cv and cv >= 0 then return math.floor(cv) end
+        return DEFAULT_MIN_PEARLS
+    end
+
+    local function getRollDelaySec()
+        local env = getEnvTable()
+        local d = tonumber(env.AA_EVOL_ROLL_DELAY) or DEFAULT_ROLL_DELAY
+        return math.clamp(d, 0.35, 5.0)
     end
 
     local function IsLobby()
@@ -277,7 +365,7 @@ task.spawn(function()
     end
 
     local Main = Instance.new("Frame")
-    Main.Size = UDim2.fromOffset(290, 356)
+    Main.Size = UDim2.fromOffset(290, 412)
     Main.Position = UDim2.new(0, 318, 0, 90)
     Main.BackgroundColor3 = Theme.Bg
     Main.BorderSizePixel = 0
@@ -527,8 +615,9 @@ task.spawn(function()
     AddToggleRow(3, "Tam tat Auto Joiner Nousigi", function() return Config.PauseNousigiJoiners end, function(v) Config.PauseNousigiJoiners = v end)
     AddToggleRow(4, "Tu mua do Evol (5k Pearls)", function() return Config.AutoBuyItem end, function(v) Config.AutoBuyItem = v end)
     AddToggleRow(5, "Roll All 1 lan truoc khi Evol", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
-    AddToggleRow(6, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
-    AddToggleRow(7, "Gui Discord Webhook (S+ ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
+    AddToggleRow(6, "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
+    AddToggleRow(7, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
+    AddToggleRow(8, "Gui Discord Webhook (S+ ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
 
     local RunBtn = Instance.new("TextButton")
     RunBtn.Size = UDim2.new(1, 0, 0, 28)
@@ -538,9 +627,22 @@ task.spawn(function()
     RunBtn.TextColor3 = Color3.new(1, 1, 1)
     RunBtn.Text = ">  Kiem tra & Chay ngay"
     RunBtn.AutoButtonColor = false
-    RunBtn.LayoutOrder = 8
+    RunBtn.LayoutOrder = 9
     RunBtn.Parent = Body
     corner(RunBtn, 6)
+
+    local TestWhBtn = Instance.new("TextButton")
+    TestWhBtn.Size = UDim2.new(1, 0, 0, 26)
+    TestWhBtn.BackgroundColor3 = Theme.Card
+    TestWhBtn.Font = Enum.Font.GothamBold
+    TestWhBtn.TextSize = 11.5
+    TestWhBtn.TextColor3 = Theme.Gold
+    TestWhBtn.Text = "Test Webhook Ping"
+    TestWhBtn.AutoButtonColor = false
+    TestWhBtn.LayoutOrder = 10
+    TestWhBtn.Parent = Body
+    corner(TestWhBtn, 6)
+    stroke(TestWhBtn, Theme.Gold)
 
     -- ===== NOUSIGI "Disable Auto Joiners" PAUSE / RESUME (DONG BO UI + RAM + CRASH-SAFE) =====
     local nousigiPauseHeld = false
@@ -746,41 +848,7 @@ task.spawn(function()
         end)
     end)
 
-    -- Neu dang o trong tran (khong phai Sanh): khoi phuc Nousigi neu lan truoc crash, giu UI thu gon thanh logo
-    if not IsLobby() then
-        if Config.NousigiPausedByUs then
-            ReleaseNousigiPause()
-        end
-        SetStatus("Dang o trong tran -> cho ve Sanh de kiem tra.", Theme.Muted)
-        return
-    end
-
-    -- ===== HELPERS DOC DU LIEU GAME & GOI REMOTE =====
-    local endpoints = ReplicatedStorage:WaitForChild("endpoints", 25)
-    local c2s = endpoints and endpoints:WaitForChild("client_to_server", 15)
-    if not c2s then
-        SetStatus("Khong tim thay endpoints.client_to_server!", Theme.Red)
-        return
-    end
-
-    local traitCore = nil
-    pcall(function()
-        local Loader = require(ReplicatedStorage:WaitForChild("src", 15):WaitForChild("Loader", 10))
-        traitCore = Loader.load_core_service(script, "TraitServiceCore")
-    end)
-
-    local function invokeRemote(name, ...)
-        local r = c2s:FindFirstChild(name)
-        if not r then return false, "missing_remote:" .. tostring(name) end
-        local ok, r1, r2 = pcall(r.InvokeServer, r, ...)
-        if not ok then return false, tostring(r1) end
-        if r1 == false then return false, r2 or "server_rejected" end
-        if type(r1) == "table" and (r1.ok == false or r1.success == false or r1.error ~= nil) then
-            return false, r1.error or "server_rejected"
-        end
-        return true, r1, r2
-    end
-
+    -- ===== HELPERS DOC DU LIEU + DISCORD WEBHOOK (CHAY DUOC O CA SANH LAN TRONG TRAN) =====
     local function findSessionAndCollection()
         local session, col = nil, nil
         if type(getgc) ~= "function" then return nil, nil end
@@ -821,13 +889,168 @@ task.spawn(function()
         return 0
     end
 
+    local function postDiscordWebhook(payload)
+        local url = getWebhookUrl()
+        if url == "" then
+            return false, "Chua cau hinh AA_EVOL_WEBHOOK!"
+        end
+        if not httpReq then
+            return false, "Executor khong ho tro HTTP request!"
+        end
+
+        local postUrl = url
+        if not postUrl:find("?", 1, true) then
+            postUrl = postUrl .. "?wait=true"
+        end
+
+        local okEnc, body = pcall(function() return HttpService:JSONEncode(payload) end)
+        if not okEnc or not body then
+            return false, "Loi encode JSON webhook"
+        end
+
+        for attempt = 1, 2 do
+            local okH, resp = pcall(function()
+                return httpReq({
+                    Url     = postUrl,
+                    Method  = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body    = body,
+                })
+            end)
+            if not okH or type(resp) ~= "table" then
+                return false, "Loi mang: " .. tostring(resp)
+            end
+            local sc = tonumber(resp.StatusCode) or 0
+            if sc >= 200 and sc < 300 then
+                local mentionOk = nil
+                if type(resp.Body) == "string" and #resp.Body > 2 then
+                    local okD, dec = pcall(function() return HttpService:JSONDecode(resp.Body) end)
+                    if okD and type(dec) == "table" and type(dec.mentions) == "table" then
+                        mentionOk = #dec.mentions
+                    end
+                end
+                return true, string.format("HTTP %d%s", sc, mentionOk ~= nil and (" | mentions=" .. tostring(mentionOk)) or "")
+            elseif sc == 429 and attempt == 1 then
+                local waitSec = 1.5
+                pcall(function()
+                    local dec = HttpService:JSONDecode(resp.Body or "")
+                    if type(dec) == "table" and tonumber(dec.retry_after) then
+                        waitSec = math.clamp(tonumber(dec.retry_after) + 0.25, 0.5, 5)
+                    end
+                end)
+                task.wait(waitSec)
+            else
+                return false, string.format("HTTP %d: %s", sc, tostring(resp.Body or ""):sub(1, 90))
+            end
+        end
+        return false, "Gui Webhook that bai"
+    end
+
+    local testingWebhook = false
+    local function sendTestWebhookPing()
+        if testingWebhook or not isAlive() then return end
+        testingWebhook = true
+        TestWhBtn.Text = "... Dang gui Test Ping ..."
+        TestWhBtn.TextColor3 = Theme.Muted
+
+        local pingId = getPingUserId()
+        local pearlsNow = getSummerPearls()
+        local sNow = select(1, findSessionAndCollection())
+        local cubesNow = sNow and getItemCount(sNow, STAT_CUBE_ITEM_ID) or 0
+        local minKeep = getMinPearlsToKeep()
+
+        if pingId == "" then
+            SetStatus("Test Webhook loi: Chua co Discord User ID!", Theme.Red)
+            TestWhBtn.Text = "Test Webhook Ping"
+            TestWhBtn.TextColor3 = Theme.Gold
+            testingWebhook = false
+            return
+        end
+
+        local payload = {
+            username         = "AA Auto Evol Stat",
+            content          = "<@" .. pingId .. "> [TEST PING] Kiem tra ping tu **" .. userName .. "** thanh cong!",
+            allowed_mentions = { parse = { "users" } },
+            embeds           = {{
+                title = "🔔 Test Webhook Ping (S+ / SS / SSS)",
+                color = 0xFACC15,
+                fields = {
+                    { name = "Tai khoan",     value = "**" .. userName .. "**", inline = true },
+                    { name = "Ping User ID",  value = "`" .. pingId .. "`",     inline = true },
+                    { name = "Stat Cubes",    value = tostring(cubesNow),       inline = true },
+                    { name = "Summer Pearls", value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
+                    { name = "Giu Pearls",    value = fmtPearlsShort(minKeep),  inline = true },
+                    { name = "Auto Roll",     value = Config.AutoRollSummer and "Bat" or "Tat", inline = true },
+                },
+                footer = { text = "AA_AutoEvolStat v1.2.0 • Chi ping khi ra stat tu S+ tro len" },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+            }},
+        }
+
+        local okW, infoW = postDiscordWebhook(payload)
+        if okW then
+            SetStatus(string.format("Test Ping OK! (<@%s> | %s)", pingId, infoW), Theme.Green)
+        else
+            SetStatus("Test Ping LOI: " .. tostring(infoW), Theme.Red)
+        end
+
+        TestWhBtn.Text = "Test Webhook Ping"
+        TestWhBtn.TextColor3 = Theme.Gold
+        testingWebhook = false
+    end
+
+    TestWhBtn.MouseButton1Click:Connect(function()
+        task.spawn(sendTestWebhookPing)
+    end)
+
+    -- Neu dang o trong tran (khong phai Sanh): khoi phuc Nousigi neu lan truoc crash, giu UI thu gon thanh logo (van bam Test Webhook Ping duoc!)
+    if not IsLobby() then
+        if Config.NousigiPausedByUs then
+            ReleaseNousigiPause()
+        end
+        RunBtn.MouseButton1Click:Connect(function()
+            SetStatus("Chi chay duoc o Sanh (Lobby)!", Theme.Gold)
+        end)
+        SetStatus("Dang o trong tran -> cho ve Sanh de kiem tra.", Theme.Muted)
+        return
+    end
+
+    -- ===== HELPERS GOI REMOTE & TINH STAT RANK O SANH =====
+    local endpoints = ReplicatedStorage:WaitForChild("endpoints", 25)
+    local c2s = endpoints and endpoints:WaitForChild("client_to_server", 15)
+    if not c2s then
+        SetStatus("Khong tim thay endpoints.client_to_server!", Theme.Red)
+        return
+    end
+
+    local traitCore = nil
+    pcall(function()
+        local Loader = require(ReplicatedStorage:WaitForChild("src", 15):WaitForChild("Loader", 10))
+        traitCore = Loader.load_core_service(script, "TraitServiceCore")
+    end)
+
+    local function invokeRemote(name, ...)
+        local r = c2s:FindFirstChild(name)
+        if not r then return false, "missing_remote:" .. tostring(name) end
+        local ok, r1, r2 = pcall(r.InvokeServer, r, ...)
+        if not ok then return false, tostring(r1) end
+        if r1 == false then return false, r2 or "server_rejected" end
+        if type(r1) == "table" and (r1.ok == false or r1.success == false or r1.error ~= nil) then
+            return false, r1.error or "server_rejected"
+        end
+        return true, r1, r2
+    end
+
     local function calcUnitStatRank(unitId, statKey, rawVal)
         if type(rawVal) ~= "number" or rawVal ~= rawVal then return "?", 0 end
         local pct = round1((rawVal - 1) * 100)
         if traitCore and type(traitCore.calculate_stat_rank) == "function" and unitId then
             local okR, r = pcall(traitCore.calculate_stat_rank, unitId, nil, statKey, rawVal)
-            if okR and type(r) == "string" and r ~= "" then
-                return r, pct
+            if okR and type(r) == "string" then
+                local normR = r:upper():gsub("%s+", "")
+                if GRADE_ORDER[normR] then
+                    return normR, pct
+                end
             end
         end
         local b = UNIT_STAT_BOUNDS[statKey]
@@ -853,11 +1076,6 @@ task.spawn(function()
 
     local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, pearlsLeft)
         if not Config.SendWebhook then return end
-        local url = getWebhookUrl()
-        if url == "" or not httpReq then
-            print("[AA-AutoEvol] Bo qua Webhook (chua cau hinh AA_EVOL_WEBHOOK hoac thieu http request).")
-            return
-        end
 
         local ts = type(unitObj.trait_stats) == "table" and unitObj.trait_stats or {}
         local uid = tostring(unitObj.unit_id or targetInfo.evolvedId)
@@ -879,7 +1097,8 @@ task.spawn(function()
         end
 
         local pingId = getPingUserId()
-        local contentStr = (isHigh and pingId ~= "") and ("<@" .. pingId .. "> Ra stat cao tu **S+** tro len!") or ""
+        local shouldPing = (isHigh and pingId ~= "")
+        local contentStr = shouldPing and ("<@" .. pingId .. "> Ra stat cao tu **S+** tro len!") or ""
         local shinyTag = (unitObj.shiny == true) and " [Shiny]" or ""
         local td = tonumber(unitObj.total_takedowns) or 0
 
@@ -897,32 +1116,26 @@ task.spawn(function()
                     { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
                     { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
                 },
-                footer = { text = string.format("Summer Pearls con lai: %d", pearlsLeft) },
+                footer = { text = string.format("Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
+        if shouldPing then
+            payload.allowed_mentions = { parse = { "users" } }
+        end
 
-        local okEnc, body = pcall(function() return HttpService:JSONEncode(payload) end)
-        if not okEnc or not body then return end
-
-        local okH, resp = pcall(function()
-            return httpReq({
-                Url     = url,
-                Method  = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body    = body,
-            })
-        end)
-        if okH and type(resp) == "table" and tonumber(resp.StatusCode) and tonumber(resp.StatusCode) < 300 then
-            print(string.format("[AA-AutoEvol] Da gui Webhook (%s | DMG %s %s | SPA %s %s | RNG %s %s | Ping=%s)",
-                targetInfo.evolvedName, gD, fmtPct(pD), gS, fmtPct(pS), gR, fmtPct(pR), tostring(isHigh)))
+        local okW, infoW = postDiscordWebhook(payload)
+        if okW then
+            print(string.format("[AA-AutoEvol] Da gui Webhook (%s | DMG %s %s | SPA %s %s | RNG %s %s | Ping=%s | %s)",
+                targetInfo.evolvedName, gD, fmtPct(pD), gS, fmtPct(pS), gR, fmtPct(pR), tostring(shouldPing), infoW))
         else
-            print("[AA-AutoEvol] Gui Webhook that bai: " .. tostring(type(resp) == "table" and resp.StatusCode or resp))
+            print("[AA-AutoEvol] Gui Webhook that bai: " .. tostring(infoW))
         end
     end
 
     -- ===== PIPELINE CHINH (CO THE CHAY TU DONG HOAC BAM NUT TREN UI) =====
     local isRunning = false
+    local stopRequested = false
 
     local function runCheck(manualTrigger)
         if isRunning or not isAlive() then return end
@@ -937,8 +1150,9 @@ task.spawn(function()
         end
 
         isRunning = true
-        RunBtn.Text = "... Dang xu ly ..."
-        RunBtn.BackgroundColor3 = Theme.Border
+        stopRequested = false
+        RunBtn.Text = "X  Dung lai (Stop)"
+        RunBtn.BackgroundColor3 = Theme.Red
 
         local dry = isDryRun()
 
@@ -1136,12 +1350,13 @@ task.spawn(function()
             -- BUOC 1: QUET & EVOL CAC UNIT MUC TIEU DA DU >= 7,500 TAKEDOWNS
             local readyQueue = collectReadyQueue()
             local evolvedCount = 0
+            local rolledPulls = 0
             local skippedNoCube = 0
             print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes: %d | Pearls: %d",
                 #readyQueue, MIN_TAKEDOWNS, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls()))
 
             for _, entry in ipairs(readyQueue) do
-                if not isAlive() then break end
+                if not isAlive() or stopRequested then break end
                 local uuid = entry.uuid
                 local meta = entry.meta
                 local uObj = getOwned()[uuid]
@@ -1213,6 +1428,9 @@ task.spawn(function()
                                                 task.wait(0.25)
                                             end
                                             if evolvedOk then
+                                                task.wait(0.35) -- Cho trait_stats moi dong bo day du truoc khi doc gui Webhook
+                                                local freshU = getOwned()[uuid]
+                                                if type(freshU) == "table" then uObj = freshU end
                                                 evolvedCount += 1
                                                 SetStatus("Evol thanh cong " .. meta.evolvedName .. "!", Theme.Green)
                                                 sendEvolWebhook(meta, uObj, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls())
@@ -1229,8 +1447,86 @@ task.spawn(function()
                 end
             end
 
+            -- BUOC 1.5: THIEU BAT KY LOAI NAO TRONG 3 LOAI CHUA EVOL (1B) -> ROLL SUMMER2026 XUONG DUOI 1M PEARLS (2A, GIU AUTO-SELL SAN 3B)
+            local function findMissingTargetNames()
+                local keepNow, equipNow = planSlotEquips()
+                local haveType = {}
+                for unitId in pairs(keepNow) do haveType[unitId] = true end
+                for _, it in ipairs(equipNow) do haveType[it.meta.unitId] = true end
+                local missing = {}
+                for _, meta in ipairs(TARGETS) do
+                    if not haveType[meta.unitId] then
+                        table.insert(missing, meta.name)
+                    end
+                end
+                return missing
+            end
+
+            if Config.AutoRollSummer and not stopRequested and isAlive() and IsLobby() then
+                local missingNames = findMissingTargetNames()
+                local minKeep = getMinPearlsToKeep()
+                local startPearls = getSummerPearls()
+                if #missingNames > 0 and startPearls >= minKeep and startPearls >= SUMMER_COST_ONE then
+                    local missLabel = table.concat(missingNames, "/")
+                    local rollDelay = getRollDelaySec()
+                    if dry then
+                        print(string.format("[AA-AutoEvol] [DRY-RUN] Thieu [%s] | Pearls %s >= %s -> se roll %s xuong duoi %s.",
+                            missLabel, fmtPearlsShort(startPearls), fmtPearlsShort(minKeep), SUMMER_BANNER_ID, fmtPearlsShort(minKeep)))
+                    else
+                        SetStatus(string.format("Thieu %s -> Roll Summer (%s -> <%s)...",
+                            missLabel, fmtPearlsShort(startPearls), fmtPearlsShort(minKeep)), Theme.Gold)
+                        local stuckCount = 0
+                        while isAlive() and not stopRequested and IsLobby() and Config.AutoRollSummer do
+                            if not manualTrigger and not Config.Enabled then break end
+                            local bal = getSummerPearls()
+                            if bal < minKeep or bal < SUMMER_COST_ONE then
+                                break
+                            end
+                            local mode = (bal >= SUMMER_COST_TEN) and "gems10" or "gems"
+                            local pullCount = (mode == "gems10") and 10 or 1
+                            local okRollB, resRollB = invokeRemote("buy_from_banner", SUMMER_BANNER_ID, mode)
+                            if not okRollB then
+                                stuckCount += 1
+                                if stuckCount >= 3 then
+                                    SetStatus("Dung roll Summer: " .. tostring(resRollB), Theme.Gold)
+                                    break
+                                end
+                            else
+                                local t0 = os.clock()
+                                while isAlive() and not stopRequested and getSummerPearls() >= bal and (os.clock() - t0) < 2.5 do
+                                    task.wait(0.15)
+                                end
+                                local afterBal = getSummerPearls()
+                                if afterBal < bal then
+                                    rolledPulls += pullCount
+                                    stuckCount = 0
+                                    SetStatus(string.format("Roll Summer: +%d | Con: %s Pearls (<%s dung)",
+                                        rolledPulls, fmtPearlsShort(afterBal), fmtPearlsShort(minKeep)), Theme.Gold)
+                                else
+                                    stuckCount += 1
+                                    if stuckCount >= 3 then
+                                        SetStatus("Dung roll Summer: Pearls khong giam (tui day/cooldown).", Theme.Gold)
+                                        break
+                                    end
+                                end
+                            end
+                            local wEnd = os.clock() + rollDelay
+                            while isAlive() and not stopRequested and os.clock() < wEnd do
+                                task.wait(0.1)
+                            end
+                        end
+                        if rolledPulls > 0 then
+                            task.wait(0.6) -- Cho owned_units dong bo truoc khi Equip Slot 4-6
+                        end
+                    end
+                elseif #missingNames > 0 then
+                    print(string.format("[AA-AutoEvol] Thieu [%s] nhung Pearls %s < %s -> bo qua roll Summer.",
+                        table.concat(missingNames, "/"), fmtPearlsShort(startPearls), fmtPearlsShort(minKeep)))
+                end
+            end
+
             -- BUOC 2: AUTO EQUIP 3 SLOT CUOI (4, 5, 6) — MOI LOAI 1 CON CHUA EVOL
-            if Config.AutoEquipSlots then
+            if Config.AutoEquipSlots and not stopRequested then
                 local keepByType, toEquip = planSlotEquips()
                 if #toEquip > 0 then
                     local eqNow = getEquipped()
@@ -1276,14 +1572,19 @@ task.spawn(function()
                 end
             end
             local cubesNow = getItemCount(session, STAT_CUBE_ITEM_ID)
+            local pearlsEnd = getSummerPearls()
+            local rollTag = rolledPulls > 0 and (" | Roll:" .. tostring(rolledPulls)) or ""
             local summary = string.format(
-                "Xong! Evol:%d | Cubes:%d | %s%s",
+                "%s Evol:%d%s | Cubes:%d | P:%s | %s%s",
+                stopRequested and "Da dung!" or "Xong!",
                 evolvedCount,
+                rollTag,
                 cubesNow,
+                fmtPearlsShort(pearlsEnd),
                 #slotParts > 0 and table.concat(slotParts, " ") or "Het unit chua evol",
                 skippedNoCube > 0 and (" | Bo qua " .. skippedNoCube .. " (het Cube)") or ""
             )
-            SetStatus(summary, Theme.Green)
+            SetStatus(summary, stopRequested and Theme.Gold or Theme.Green)
         end, debug.traceback)
 
         if not okExec then
@@ -1296,10 +1597,18 @@ task.spawn(function()
 
         RunBtn.Text = ">  Kiem tra & Chay ngay"
         RunBtn.BackgroundColor3 = Theme.Accent
+        stopRequested = false
         isRunning = false
     end
 
     RunBtn.MouseButton1Click:Connect(function()
+        if isRunning then
+            stopRequested = true
+            RunBtn.Text = "... Dang dung ..."
+            RunBtn.BackgroundColor3 = Theme.Border
+            SetStatus("Dang dung luong xu ly...", Theme.Gold)
+            return
+        end
         task.spawn(function() runCheck(true) end)
     end)
 
