@@ -39,6 +39,7 @@ local LOBBY_PLACE_ID = 8304191830
 -- ===== CAU HINH CO THE SUA TRUC TIEP TREN GITHUB HOAC GHI DE QUA getgenv() =====
 local DEFAULT_WHITELIST = {
     "fsiffyrbb9473",
+    "hau1promax",
     "hau1promax22",
     "h4yuz1",
     "ILoveKafka209",
