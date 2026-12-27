@@ -1,7 +1,7 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v1.2.1) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v1.2.2) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll Stat Cube + Evolve + Auto Roll Summer2026 (< 1M Pearls)
--- + Discord Webhook (S+ Ping + Test Button) + Re-Equip (Slots 4, 5, 6)
+-- + Discord Webhook (SS / SSS Ping + Test Button) + Re-Equip (Slots 4, 5, 6)
 -- + Compact Nousigi-Style Companion UI (chi bam vao logo tron moi bat/tat UI)
 --
 -- Chuc nang:
@@ -18,7 +18,7 @@
 --            Armored Crusader -> Crusader Sword (darkness_sword)
 --        + Xac nhan server san sang evol (get_evolve_ready_units) -> Roll All 1 lan
 --          (reroll_base_stats_all) -> Evol (evolve_unit) -> gui Discord Webhook
---          (ping <@UserId> kem allowed_mentions neu co it nhat 1 dong tu S+ tro len: S+ / SS / SSS).
+--          (ping <@UserId> kem allowed_mentions neu co it nhat 1 dong tu SS tro len: SS / SSS).
 --   5. Neu thieu bat ky loai nao trong 3 loai chua evol (1B) va Pearls >= 1,000,000:
 --      - Tu dong roll banner Summer2026 (10x = 1,500 Pearls) lien tuc cho toi khi Pearls
 --        tut xuong duoi 1,000,000 (2A) hoac tui unit day (dung an toan, giu nguyen setting
@@ -45,8 +45,9 @@ local DEFAULT_WHITELIST = {
     "ILoveKafka209",
 }
 
-local DEFAULT_WEBHOOK_URL  = "" -- Truyen qua getgenv().AA_EVOL_WEBHOOK (chi can 1 lan, script tu nho cuc bo theo acc)
-local DEFAULT_PING_USER_ID = "452715592558968842"
+local DEFAULT_WEBHOOK_URL    = "" -- Truyen qua getgenv().AA_EVOL_WEBHOOK (chi can 1 lan, script tu nho cuc bo theo acc)
+local DEFAULT_PING_USER_ID   = "452715592558968842"
+local DEFAULT_PING_MIN_GRADE = "SS" -- Chi ping Discord khi co it nhat 1 dong tu SS tro len (SS / SSS)
 local MIN_TAKEDOWNS        = 7500
 local SUMMER_BANNER_ID     = "Summer2026"
 local SUMMER_COST_ONE      = 150
@@ -292,6 +293,15 @@ task.spawn(function()
         id = sanitizeDiscordId(Config.PingUserId)
         if id ~= "" then return id end
         return sanitizeDiscordId(DEFAULT_PING_USER_ID)
+    end
+
+    local function getPingMinGrade()
+        local env = getEnvTable()
+        local raw = trimStr(env.AA_EVOL_PING_MIN_GRADE):upper():gsub("%s+", "")
+        if raw ~= "" and GRADE_ORDER[raw] then
+            return raw, GRADE_ORDER[raw]
+        end
+        return DEFAULT_PING_MIN_GRADE, GRADE_ORDER[DEFAULT_PING_MIN_GRADE] or 13
     end
 
     local function getMinPearlsToKeep()
@@ -617,7 +627,7 @@ task.spawn(function()
     AddToggleRow(5, "Roll All 1 lan truoc khi Evol", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
     AddToggleRow(6, "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
     AddToggleRow(7, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
-    AddToggleRow(8, "Gui Discord Webhook (S+ ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
+    AddToggleRow(8, "Gui Discord Webhook (SS/SSS ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
 
     local RunBtn = Instance.new("TextButton")
     RunBtn.Size = UDim2.new(1, 0, 0, 28)
@@ -967,12 +977,13 @@ task.spawn(function()
             return
         end
 
+        local minPingGrade = select(1, getPingMinGrade())
         local payload = {
             username         = "AA Auto Evol Stat",
             content          = "<@" .. pingId .. "> [TEST PING] Kiem tra ping tu **" .. userName .. "** thanh cong!",
             allowed_mentions = { parse = { "users" } },
             embeds           = {{
-                title = "🔔 Test Webhook Ping (S+ / SS / SSS)",
+                title = "🔔 Test Webhook Ping (" .. minPingGrade .. " / SSS)",
                 color = 0xFACC15,
                 fields = {
                     { name = "Tai khoan",     value = "**" .. userName .. "**", inline = true },
@@ -982,7 +993,7 @@ task.spawn(function()
                     { name = "Giu Pearls",    value = fmtPearlsShort(minKeep),  inline = true },
                     { name = "Auto Roll",     value = Config.AutoRollSummer and "Bat" or "Tat", inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v1.2.1 • Chi ping khi ra stat tu S+ tro len" },
+                footer = { text = "AA_AutoEvolStat v1.2.2 • Chi ping khi ra stat tu " .. minPingGrade .. " tro len (SS / SSS)" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1085,7 +1096,8 @@ task.spawn(function()
         local gR, pR = calcUnitStatRank(uid, "range_stat",   ts.range_stat)
 
         local bestOrd = math.max(GRADE_ORDER[gD] or 0, GRADE_ORDER[gS] or 0, GRADE_ORDER[gR] or 0)
-        local isHigh = bestOrd >= 12 -- S+ (12), SS (13), SSS (14)
+        local minPingGrade, minPingOrd = getPingMinGrade() -- Mac dinh SS (13): chi ping SS (13) & SSS (14)
+        local isHigh = bestOrd >= minPingOrd
 
         local color = 0x64748B
         local titleTag = ""
@@ -1099,7 +1111,7 @@ task.spawn(function()
 
         local pingId = getPingUserId()
         local shouldPing = (isHigh and pingId ~= "")
-        local contentStr = shouldPing and ("<@" .. pingId .. "> Ra stat cao tu **S+** tro len!") or ""
+        local contentStr = shouldPing and ("<@" .. pingId .. "> Ra stat cao tu **" .. minPingGrade .. "** tro len!") or ""
         local shinyTag = (unitObj.shiny == true) and " [Shiny]" or ""
         local rawTd = tonumber(unitObj.total_takedowns) or 0
         local td = (rawTd > 0) and rawTd or (tonumber(fallbackTd) or 0)
@@ -1118,7 +1130,7 @@ task.spawn(function()
                     { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
                     { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
                 },
-                footer = { text = string.format("AA_AutoEvolStat v1.2.1 • Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
+                footer = { text = string.format("AA_AutoEvolStat v1.2.2 • Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1600,7 +1612,7 @@ task.spawn(function()
                                                 )
                                                 if okW then
                                                     SetStatus(string.format("Evol OK %s (%s)%s!",
-                                                        meta.name, statSum, didPing and " [PING S+!]" or ""), Theme.Green)
+                                                        meta.name, statSum, didPing and " [PING SS+!]" or ""), Theme.Green)
                                                 else
                                                     whFailCount += 1
                                                     lastWhErr = tostring(infoW)
