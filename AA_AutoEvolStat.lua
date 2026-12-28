@@ -1,7 +1,7 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v1.2.2) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v1.2.3) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll Stat Cube + Evolve + Auto Roll Summer2026 (< 1M Pearls)
--- + Discord Webhook (SS / SSS Ping + Test Button) + Re-Equip (Slots 4, 5, 6)
+-- + Discord Webhook (SS / SSS Ping + Roll Proof + Dedup) + Re-Equip (Slots 4, 5, 6)
 -- + Compact Nousigi-Style Companion UI (chi bam vao logo tron moi bat/tat UI)
 --
 -- Chuc nang:
@@ -105,21 +105,27 @@ local UNIT_STAT_BOUNDS = {
     range_stat   = { min = 0.95, max = 1.10 },
 }
 
--- ===== GENERATION GUARD (AN TOAN KHI RE-EXECUTE) =====
-_G.__AA_AUTOEVOL_GEN = (_G.__AA_AUTOEVOL_GEN or 0) + 1
-local MY_GEN = _G.__AA_AUTOEVOL_GEN
-
-local function isAlive()
-    return _G.__AA_AUTOEVOL_GEN == MY_GEN
-end
-
 local function getEnvTable()
     if type(getgenv) == "function" then
         local ok, g = pcall(getgenv)
         if ok and type(g) == "table" then return g end
     end
-    return {}
+    return _G
 end
+
+-- ===== GENERATION GUARD (DUNG CHUNG getgenv + _G DE CHONG CHAY TRUNG 2 BAN) =====
+local _ROOT_ENV = getEnvTable()
+local _NEXT_GEN = math.max(tonumber(_ROOT_ENV.__AA_AUTOEVOL_GEN) or 0, tonumber(_G.__AA_AUTOEVOL_GEN) or 0) + 1
+_ROOT_ENV.__AA_AUTOEVOL_GEN = _NEXT_GEN
+_G.__AA_AUTOEVOL_GEN = _NEXT_GEN
+local MY_GEN = _NEXT_GEN
+
+local function isAlive()
+    return _ROOT_ENV.__AA_AUTOEVOL_GEN == MY_GEN and _G.__AA_AUTOEVOL_GEN == MY_GEN
+end
+
+_ROOT_ENV.__AA_EVOL_INFLIGHT = _ROOT_ENV.__AA_EVOL_INFLIGHT or {}
+_ROOT_ENV.__AA_EVOL_SENT_UUIDS = _ROOT_ENV.__AA_EVOL_SENT_UUIDS or {}
 
 local function isWhitelisted(playerName)
     local env = getEnvTable()
@@ -993,7 +999,7 @@ task.spawn(function()
                     { name = "Giu Pearls",    value = fmtPearlsShort(minKeep),  inline = true },
                     { name = "Auto Roll",     value = Config.AutoRollSummer and "Bat" or "Tat", inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v1.2.2 • Chi ping khi ra stat tu " .. minPingGrade .. " tro len (SS / SSS)" },
+                footer = { text = "AA_AutoEvolStat v1.2.3 • Chi ping khi ra stat tu " .. minPingGrade .. " tro len (SS / SSS)" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1086,7 +1092,15 @@ task.spawn(function()
         return rk, pct
     end
 
-    local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, pearlsLeft, fallbackTd)
+    local function formatStatsInline(unitId, ts)
+        if type(ts) ~= "table" then return "?/?/?" end
+        local gD = select(1, calcUnitStatRank(unitId, "potency_stat", ts.potency_stat))
+        local gS = select(1, calcUnitStatRank(unitId, "speed_stat",   ts.speed_stat))
+        local gR = select(1, calcUnitStatRank(unitId, "range_stat",   ts.range_stat))
+        return string.format("%s/%s/%s", gD, gS, gR)
+    end
+
+    local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, pearlsLeft, fallbackTd, rollInfoText)
         if not Config.SendWebhook then return true, "disabled", "?", false end
 
         local ts = type(unitObj.trait_stats) == "table" and unitObj.trait_stats or {}
@@ -1116,21 +1130,26 @@ task.spawn(function()
         local rawTd = tonumber(unitObj.total_takedowns) or 0
         local td = (rawTd > 0) and rawTd or (tonumber(fallbackTd) or 0)
 
+        local fields = {
+            { name = "Tai khoan",  value = "**" .. userName .. "**", inline = true },
+            { name = "Takedowns",  value = tostring(td),             inline = true },
+            { name = "Stat Cubes", value = tostring(cubesLeft),      inline = true },
+            { name = "DMG",        value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
+            { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
+            { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
+        }
+        if type(rollInfoText) == "string" and rollInfoText ~= "" then
+            table.insert(fields, { name = "Roll truoc Evol", value = rollInfoText, inline = false })
+        end
+
         local payload = {
             username = "AA Auto Evol Stat",
             content  = contentStr,
             embeds   = {{
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
-                fields = {
-                    { name = "Tai khoan",  value = "**" .. userName .. "**", inline = true },
-                    { name = "Takedowns",  value = tostring(td),             inline = true },
-                    { name = "Stat Cubes", value = tostring(cubesLeft),      inline = true },
-                    { name = "DMG",        value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
-                    { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
-                    { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
-                },
-                footer = { text = string.format("AA_AutoEvolStat v1.2.2 • Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
+                fields = fields,
+                footer = { text = string.format("AA_AutoEvolStat v1.2.3 • Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1450,29 +1469,125 @@ task.spawn(function()
                                 end
                                 if not srvReady then
                                     SetStatus(string.format("Server bao %s chua san sang evol -> bo qua.", meta.name), Theme.Gold)
+                                elseif _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] and (os.clock() - _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid]) < 30 then
+                                    print("[AA-AutoEvol] Bo qua " .. meta.name .. " (" .. uuid .. ") vi dang co luong khac xu ly.")
                                 else
+                                    _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = os.clock()
                                     local rollOk = true
+                                    local rollInfoText = "⏭️ Da tat tuy chon Roll All"
+
                                     if Config.AutoRollBeforeEvol then
+                                        rollOk = false
+                                        local cubesBeforeRoll = getItemCount(session, STAT_CUBE_ITEM_ID)
                                         local beforeRollTs = copyTraitStats(uObj)
-                                        SetStatus(string.format("Dang Roll All 1 lan cho %s...", meta.name), Theme.Accent)
-                                        local okRoll, resRoll = invokeRemote("reroll_base_stats_all", uuid)
-                                        if not okRoll then
-                                            rollOk = false
-                                            SetStatus("Loi Roll All " .. meta.name .. ": " .. tostring(resRoll), Theme.Red)
-                                        else
-                                            local rDead = os.clock() + 2.0
-                                            while isAlive() and os.clock() < rDead do
-                                                local curR = getOwned()[uuid]
-                                                if statsChanged(beforeRollTs, curR) then
-                                                    uObj = curR
-                                                    break
-                                                end
-                                                task.wait(0.15)
+                                        local beforeLuck = tonumber(uObj.stat_luck) or 0
+                                        local beforeRollSummary = formatStatsInline(uObj.unit_id or meta.unitId, beforeRollTs)
+                                        local rollStatsEvt, rollLuckEvt, lastRollServerMsg = nil, false, ""
+                                        local rStatsConn, rLuckConn, rMsgConn = nil, nil, nil
+
+                                        if s2c then
+                                            local remRStats = s2c:FindFirstChild("unit_base_stats_changed")
+                                            if remRStats and remRStats:IsA("RemoteEvent") then
+                                                rStatsConn = remRStats.OnClientEvent:Connect(function(uId, newTs)
+                                                    if tostring(uId) == tostring(uuid) and type(newTs) == "table" then
+                                                        rollStatsEvt = newTs
+                                                    end
+                                                end)
                                             end
-                                            task.wait(0.3)
+                                            local remRLuck = s2c:FindFirstChild("unit_stat_luck_changed")
+                                            if remRLuck and remRLuck:IsA("RemoteEvent") then
+                                                rLuckConn = remRLuck.OnClientEvent:Connect(function(uId)
+                                                    if tostring(uId) == tostring(uuid) then
+                                                        rollLuckEvt = true
+                                                    end
+                                                end)
+                                            end
+                                            local remMsg = s2c:FindFirstChild("show_message")
+                                            if remMsg and remMsg:IsA("RemoteEvent") then
+                                                rMsgConn = remMsg.OnClientEvent:Connect(function(msgTxt)
+                                                    if msgTxt ~= nil and tostring(msgTxt) ~= "" then
+                                                        lastRollServerMsg = tostring(msgTxt)
+                                                    end
+                                                end)
+                                            end
+                                        end
+
+                                        for rollTry = 1, 2 do
+                                            if not isAlive() or stopRequested then break end
+                                            -- Neu lan 1 bi lag 4s roi moi ve du lieu trong luc cho retry -> dung ngay, tranh ton 2 Cube!
+                                            if rollTry > 1 then
+                                                local curPre = getOwned()[uuid]
+                                                local cubesPre = getItemCount(session, STAT_CUBE_ITEM_ID)
+                                                local luckPre = (type(curPre) == "table" and tonumber(curPre.stat_luck)) or beforeLuck
+                                                if rollStatsEvt ~= nil or rollLuckEvt or statsChanged(beforeRollTs, curPre) or cubesPre < cubesBeforeRoll or luckPre < beforeLuck then
+                                                    rollOk = true
+                                                    if type(curPre) == "table" then uObj = curPre end
+                                                end
+                                            end
+                                            if not rollOk then
+                                                rollStatsEvt = nil
+                                                rollLuckEvt = false
+                                                lastRollServerMsg = ""
+                                                SetStatus(string.format("Dang Roll All cho %s%s...",
+                                                    meta.name, rollTry > 1 and " (thu lai #2)" or ""), Theme.Accent)
+                                                local okRoll, resRoll = invokeRemote("reroll_base_stats_all", uuid)
+                                                if not okRoll then
+                                                    lastRollServerMsg = tostring(resRoll)
+                                                else
+                                                    local rDead = os.clock() + 3.5
+                                                    while isAlive() and not stopRequested and os.clock() < rDead do
+                                                        local curR = getOwned()[uuid]
+                                                        local cubesNowR = getItemCount(session, STAT_CUBE_ITEM_ID)
+                                                        local curLuckR = (type(curR) == "table" and tonumber(curR.stat_luck)) or beforeLuck
+                                                        if rollStatsEvt ~= nil
+                                                            or rollLuckEvt
+                                                            or statsChanged(beforeRollTs, curR)
+                                                            or cubesNowR < cubesBeforeRoll
+                                                            or curLuckR < beforeLuck
+                                                        then
+                                                            rollOk = true
+                                                            if type(curR) == "table" then uObj = curR end
+                                                            break
+                                                        end
+                                                        task.wait(0.15)
+                                                    end
+                                                end
+                                            end
+                                            if rollOk then
+                                                task.wait(0.35)
+                                                local freshR = getOwned()[uuid]
+                                                if type(freshR) == "table" then uObj = freshR end
+                                                local cubesAfterRoll = getItemCount(session, STAT_CUBE_ITEM_ID)
+                                                local afterRollTs = rollStatsEvt or copyTraitStats(uObj)
+                                                local afterRollSummary = formatStatsInline(uObj.unit_id or meta.unitId, afterRollTs)
+                                                if cubesAfterRoll < cubesBeforeRoll then
+                                                    rollInfoText = string.format("✅ Da roll (`%d → %d` Cube) | `%s` → `%s`",
+                                                        cubesBeforeRoll, cubesAfterRoll, beforeRollSummary, afterRollSummary)
+                                                else
+                                                    rollInfoText = string.format("✅ Da roll (`%s` → `%s`)",
+                                                        beforeRollSummary, afterRollSummary)
+                                                end
+                                                print(string.format("[AA-AutoEvol] Xac nhan Roll All OK cho %s: %s (cubes %d -> %d)",
+                                                    meta.name, beforeRollSummary .. " -> " .. afterRollSummary, cubesBeforeRoll, cubesAfterRoll))
+                                                break
+                                            elseif rollTry == 1 then
+                                                warn("[AA-AutoEvol] Roll All lan 1 chua xac nhan (" .. tostring(lastRollServerMsg) .. ") -> thu lai...")
+                                                task.wait(1.0)
+                                            end
+                                        end
+
+                                        if rStatsConn then pcall(function() rStatsConn:Disconnect() end) end
+                                        if rLuckConn then pcall(function() rLuckConn:Disconnect() end) end
+                                        if rMsgConn then pcall(function() rMsgConn:Disconnect() end) end
+
+                                        if not rollOk then
+                                            local reason = (lastRollServerMsg ~= "" and lastRollServerMsg) or "server khong doi stat/tru Cube"
+                                            SetStatus("CHUA ROLL DUOC " .. meta.name .. " (" .. reason .. ") -> Bo qua Evol!", Theme.Red)
+                                            warn("[AA-AutoEvol] Huy Evol " .. meta.name .. " vi Roll All khong xac nhan thanh cong: " .. reason)
                                         end
                                     end
-                                    if rollOk then
+
+                                    if rollOk and isAlive() and not stopRequested then
                                         -- Snapshot tat ca unit da evol co san + nghe unit_added / unit_base_stats_changed
                                         -- vi AA evolve_unit xoa old_uuid (unit_removed) va tao unit moi voi UUID MOI (unit_added)!
                                         local beforeEvolvedUuids = {}
@@ -1603,21 +1718,26 @@ task.spawn(function()
                                                 end
 
                                                 evolvedCount += 1
-                                                local okW, infoW, statSum, didPing = sendEvolWebhook(
-                                                    meta,
-                                                    evolvedObj,
-                                                    getItemCount(session, STAT_CUBE_ITEM_ID),
-                                                    getSummerPearls(),
-                                                    entry.td
-                                                )
-                                                if okW then
-                                                    SetStatus(string.format("Evol OK %s (%s)%s!",
-                                                        meta.name, statSum, didPing and " [PING SS+!]" or ""), Theme.Green)
-                                                else
-                                                    whFailCount += 1
-                                                    lastWhErr = tostring(infoW)
-                                                    SetStatus(string.format("Evol OK %s nhung LOI WH: %s",
-                                                        meta.name, lastWhErr), Theme.Red)
+                                                local dedupKey = tostring(evolvedUuid or (meta.evolvedId .. "_" .. tostring(uuid)))
+                                                if isAlive() and not _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] then
+                                                    _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] = os.clock()
+                                                    local okW, infoW, statSum, didPing = sendEvolWebhook(
+                                                        meta,
+                                                        evolvedObj,
+                                                        getItemCount(session, STAT_CUBE_ITEM_ID),
+                                                        getSummerPearls(),
+                                                        entry.td,
+                                                        rollInfoText
+                                                    )
+                                                    if okW then
+                                                        SetStatus(string.format("Evol OK %s (%s)%s!",
+                                                            meta.name, statSum, didPing and " [PING SS+!]" or ""), Theme.Green)
+                                                    else
+                                                        whFailCount += 1
+                                                        lastWhErr = tostring(infoW)
+                                                        SetStatus(string.format("Evol OK %s nhung LOI WH: %s",
+                                                            meta.name, lastWhErr), Theme.Red)
+                                                    end
                                                 end
                                                 task.wait(0.65)
                                             else
@@ -1637,6 +1757,7 @@ task.spawn(function()
                                         if addedConn then pcall(function() addedConn:Disconnect() end) end
                                         if statsConn then pcall(function() statsConn:Disconnect() end) end
                                     end
+                                    _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
                                 end
                             end
                         end
