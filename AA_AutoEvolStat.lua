@@ -1,5 +1,5 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v2.0.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v2.0.1) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll All + Perfect Stat Cube (Roll 1 Stat -> A+) + Auto Transfer
 -- Potential (A+/S- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Evolve
 -- + Auto Roll Summer2026 (< 1M Pearls) + Discord Webhook (SS/SSS Ping)
@@ -1031,7 +1031,7 @@ task.spawn(function()
                     { name = "Gold",            value = fmtPearlsShort(goldNow),  inline = true },
                     { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.0 • A+ Roll 1 Stat + Transfer A+/S- | Chi ping SS / SSS" },
+                footer = { text = "AA_AutoEvolStat v2.0.1 • A+ Roll 1 Stat + Transfer A+/S- | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1181,7 +1181,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v2.0.0 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
+                footer = { text = string.format("AA_AutoEvolStat v2.0.1 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1198,6 +1198,58 @@ task.spawn(function()
             warn("[AA-AutoEvol] Gui Webhook that bai: " .. tostring(infoW))
         end
         return okW, infoW, statSummary, shouldPing
+    end
+
+    local function getEvolvedDisplayName(unitId)
+        for _, t in ipairs(TARGETS) do
+            if t.evolvedId == unitId then return t.evolvedName end
+            if t.unitId == unitId then return t.name end
+        end
+        return tostring(unitId or "Unknown")
+    end
+
+    local function sendTransferWebhook(info)
+        if not Config.SendWebhook then return true, "disabled" end
+        local hits = tonumber(info.hitCount) or 0
+        local total = tonumber(info.totalCount) or 0
+        local title, color
+        if total > 0 and hits == total then
+            title = "✅ Transfer Stat THANH CONG"
+            color = 0x4ADE80
+        elseif hits > 0 then
+            title = string.format("⚠️ Transfer Stat MOT PHAN (%d/%d)", hits, total)
+            color = 0xFACC15
+        else
+            title = "❌ Transfer Stat THAT BAI (50/50)"
+            color = 0xF87171
+        end
+
+        local payload = {
+            username = "AA Auto Evol Stat",
+            content  = "",
+            embeds   = {{
+                title = title,
+                color = color,
+                fields = {
+                    { name = "Tai khoan",            value = "**" .. userName .. "**", inline = true },
+                    { name = "Chi phi Gold",         value = string.format("`%d Gold`", tonumber(info.goldCost) or 0), inline = true },
+                    { name = "Gold con lai",         value = string.format("`%s`", fmtPearlsShort(info.goldLeft or getGoldAmount())), inline = true },
+                    { name = "Con nguon (da xoa)",   value = string.format("**%s**\n`%s`", tostring(info.donorName), tostring(info.donorStats)), inline = true },
+                    { name = "Con nhan (chua Evol)", value = string.format("**%s**\n`%s` -> `%s`", tostring(info.receiverName), tostring(info.recBefore), tostring(info.recAfter)), inline = true },
+                    { name = "Chi tiet tung dong (50/50)", value = tostring(info.linesText or "Khong ro"), inline = false },
+                },
+                footer = { text = "AA_AutoEvolStat v2.0.1 • Transfer Potential (50/50) | Khong ping, chi log" },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+            }},
+        }
+        local okW, infoW = postDiscordWebhook(payload)
+        if okW then
+            print(string.format("[AA-AutoEvol] Da gui Webhook Transfer (%s -> %s | %d/%d OK | %s)",
+                tostring(info.donorName), tostring(info.receiverName), hits, total, tostring(infoW)))
+        else
+            warn("[AA-AutoEvol] Gui Webhook Transfer that bai: " .. tostring(infoW))
+        end
+        return okW, infoW
     end
 
     -- ===== PIPELINE CHINH (CO THE CHAY TU DONG HOAC BAM NUT TREN UI) =====
@@ -1997,8 +2049,15 @@ task.spawn(function()
                                 end
 
                                 triedDonors[donor.uuid] = true
+                                local donorObjSnap = getOwned()[donor.uuid]
+                                local donorNameDisp = getEvolvedDisplayName(donor.unitId)
+                                local donorStatsSnap = formatStatsInline(donor.unitId, donorObjSnap and donorObjSnap.trait_stats)
+                                local recEvalBefore = select(1, StatOps.evalLines(uObj))
+                                local recStatsBefore = formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)
+                                local goldCostTf = #fuseLines * TRANSFER_GOLD_PER_LINE
+
                                 SetStatus(string.format("Transfer [%s] -> %s (%dk Gold)...",
-                                    table.concat(lineDesc, ","), meta.name, (#fuseLines * TRANSFER_GOLD_PER_LINE) / 1000), Theme.Accent)
+                                    table.concat(lineDesc, ","), meta.name, goldCostTf / 1000), Theme.Accent)
 
                                 local okTf, msgTf, resTbl = StatOps.doTransferVerified(donor.uuid, uuid, fuseLines)
                                 if not okTf and tostring(msgTf):lower():find("equip") and findEquippedSlotOf(uuid) then
@@ -2010,20 +2069,55 @@ task.spawn(function()
                                 if okTf then
                                     tfTries += 1
                                     totalTransfers += 1
-                                    local hitAny = false
-                                    if type(resTbl) == "table" then
-                                        for _, won in pairs(resTbl) do
-                                            if won == true then hitAny = true; tfHits += 1 end
+                                    local afterTfU = getOwned()[uuid] or uObj
+                                    local recEvalAfter = select(1, StatOps.evalLines(afterTfU))
+                                    local recStatsAfter = formatStatsInline(afterTfU.unit_id or meta.unitId, afterTfU.trait_stats)
+
+                                    local lineHits = 0
+                                    local detailLines = {}
+                                    for _, m in ipairs(fuseLines) do
+                                        local bInfo = recEvalBefore and recEvalBefore[m.def.traitKey]
+                                        local aInfo = recEvalAfter and recEvalAfter[m.def.traitKey]
+                                        local won
+                                        if type(resTbl) == "table" and resTbl[m.def.fuseName] ~= nil then
+                                            won = (resTbl[m.def.fuseName] == true)
+                                        elseif bInfo and aInfo then
+                                            won = (aInfo.raw ~= bInfo.raw and aInfo.ord >= TARGET_STAT_MIN_ORD)
+                                        else
+                                            won = false
                                         end
-                                    else
-                                        -- Kiem tra lai xem co dong nao len >= A+ sau fuse khong
-                                        local afterTfU = getOwned()[uuid]
-                                        if afterTfU and #StatOps.missingBelowAPlus(afterTfU) < #missingNow then
-                                            hitAny = true; tfHits += 1
+                                        if won then
+                                            lineHits += 1
+                                            tfHits += 1
                                         end
+                                        local bRk = bInfo and bInfo.rank or "?"
+                                        local aRk = aInfo and aInfo.rank or "?"
+                                        table.insert(detailLines, string.format(
+                                            "- **%s**: phoi **%s** (`%s`) | `%s` -> `%s` — %s",
+                                            m.def.label, m.info.rank, fmtPct(m.info.pct), bRk, aRk,
+                                            won and "✅ **THANH CONG**" or "❌ **THAT BAI**"
+                                        ))
                                     end
-                                    print(string.format("[AA-AutoEvol] Transfer #%d (%s) -> %s | ket qua: %s",
-                                        tfTries, table.concat(lineDesc, ","), meta.name, hitAny and "THANH CONG" or "XIT 50/50"))
+
+                                    print(string.format("[AA-AutoEvol] Transfer #%d (%s -> %s: %s) | %d/%d OK",
+                                        tfTries, donorNameDisp, meta.name, table.concat(lineDesc, ","), lineHits, #fuseLines))
+
+                                    local okWhT, errWhT = sendTransferWebhook({
+                                        donorName    = donorNameDisp,
+                                        donorStats   = donorStatsSnap,
+                                        receiverName = meta.name,
+                                        recBefore    = recStatsBefore,
+                                        recAfter     = recStatsAfter,
+                                        linesText    = table.concat(detailLines, "\n"),
+                                        hitCount     = lineHits,
+                                        totalCount   = #fuseLines,
+                                        goldCost     = goldCostTf,
+                                        goldLeft     = getGoldAmount(),
+                                    })
+                                    if not okWhT then
+                                        whFailCount += 1
+                                        lastWhErr = tostring(errWhT)
+                                    end
                                 else
                                     warn("[AA-AutoEvol] Transfer that bai (" .. tostring(msgTf) .. ") -> thu phoi khac/dung.")
                                     if tostring(msgTf):lower():find("gold") then
