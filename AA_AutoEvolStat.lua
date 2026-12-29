@@ -1,31 +1,32 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v1.2.3) — Anime Adventures Auto Farm 7500 Takedowns
--- & Auto Roll Stat Cube + Evolve + Auto Roll Summer2026 (< 1M Pearls)
--- + Discord Webhook (SS / SSS Ping + Roll Proof + Dedup) + Re-Equip (Slots 4, 5, 6)
--- + Compact Nousigi-Style Companion UI (chi bam vao logo tron moi bat/tat UI)
+-- AA_AutoEvolStat.lua (v2.0.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- & Auto Roll All + Perfect Stat Cube (Roll 1 Stat -> A+) + Auto Transfer
+-- Potential (A+/S- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Evolve
+-- + Auto Roll Summer2026 (< 1M Pearls) + Discord Webhook (SS/SSS Ping)
+-- + Re-Equip (Slots 4, 5, 6) + Compact Nousigi-Style Companion UI
 --
--- Chuc nang:
+-- Chuc nang chinh (chi pham vi 3 unit F=Fishi, W=Water Goddess, A=Armored Crusader):
 --   1. Whitelist theo ten tai khoan (khong nam trong list -> thoat ngay, 0 RAM, 0 UI).
 --   2. Chi chay xu ly o Sanh (Lobby PlaceId 8304191830), UI giong AA_DailyCompanion.
---   3. Tu dong bat "Disable Auto Joiners" cua Nousigi (dong bo UI checkbox + RAM + crash-safe)
---      truoc khi lam, xong tu tat lai tra quyen cho Nousigi.
---   4. Kiem tra 3 loai unit: Fishi (ishmael), Water Goddess (aqua), Armored Crusader (darkness):
---      - Neu du >= 7,500 takedowns:
---        + Kiem tra Stat Cube (reroll_stat_all >= 1). Het Cube -> BO QUA, KHONG evol!
---        + Chua co do evol -> tu mua o Summer Market (5,000 Pearls/mon):
---            Fishi -> Captain's Hat (ishmael_hat)
---            Water Goddess -> Lotus Scepter (aqua_staff)
---            Armored Crusader -> Crusader Sword (darkness_sword)
---        + Xac nhan server san sang evol (get_evolve_ready_units) -> Roll All 1 lan
---          (reroll_base_stats_all) -> Evol (evolve_unit) -> gui Discord Webhook
---          (ping <@UserId> kem allowed_mentions neu co it nhat 1 dong tu SS tro len: SS / SSS).
---   5. Neu thieu bat ky loai nao trong 3 loai chua evol (1B) va Pearls >= 1,000,000:
---      - Tu dong roll banner Summer2026 (10x = 1,500 Pearls) lien tuc cho toi khi Pearls
---        tut xuong duoi 1,000,000 (2A) hoac tui unit day (dung an toan, giu nguyen setting
---        Auto-Sell co san cua acc - 3B).
---   6. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3),
---      moi loai toi da 1 con chua evol; khong du 3 loai thi co loai nao gan loai do.
---   7. Nut "Test Webhook Ping" ngay tren UI de kiem tra ping Discord truc tiep.
+--   3. Tu dong bat "Disable Auto Joiners" cua Nousigi truoc khi lam, xong tu tat lai.
+--   4. Xu ly cac unit F/W/A chua evol da du >= 7,500 takedowns:
+--      - [1A + 4A] Neu ca 3 dong stat hien tai deu < A+ va con Stat Cube (reroll_stat_all)
+--        -> Roll All 1 lan (co xac minh doi stat/tru Cube). Neu da co >= 1 dong A+ hoac >= S
+--        thi KHONG Roll All (giu nguyen stat tot). Het Stat Cube -> bo qua Roll All sang buoc sau.
+--      - Neu van con dong < A+ -> dung cuc Roll 1 Stat (Perfect Stat Cube = reroll_stat_specific)
+--        roll tung dong < A+ cho toi khi len >= A+ (KHONG bao gio roll de dong >= A+ / >= S).
+--      - Neu het Perfect Stat Cube ma van con dong < A+ -> tim phoi trong 3 con F/W/A DA EVOL (2B)
+--        co dong A+ hoac S- khop dong dang thieu (uu tien S- truoc A+ - 3A) de Transfer Potential
+--        (unit_fuse_stats, 5,000 Gold/dong, 50/50).
+--      - KHIEN BAO VE TUYET DOI: Khong bao gio dung / hien te bat ky unit nao ngoai F/W/A da evol,
+--        khong dung unit co bat ky 1 dong nao tu S tro len (S, S+, SS, SSS), khong dung Locked,
+--        Shiny, co Trait Mythic/Secret, hoac dang trang bi.
+--      - Neu ca 3 dong deu >= A+ -> mua do Evol (5,000 Pearls neu thieu) -> Evol -> gui Webhook.
+--      - Neu con phoi Transfer nhung KHONG DU GOLD (< 5,000 Gold) -> cu Evol binh thuong!
+--      - Neu het ca Perfect Stat Cube lan phoi Transfer ma van con dong < A+ -> BO QUA EVOL.
+--   5. Thieu F/W/A chua evol va Pearls >= 1,000,000 -> roll Summer2026 xuong < 1M Pearls.
+--   6. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3).
+--   7. Discord Webhook chi ping <@UserId> khi co it nhat 1 dong tu SS tro len (SS / SSS).
 --
 -- Cach dung (truyen Webhook qua getgenv() de khong lo link tren GitHub public):
 --   getgenv().AA_EVOL_WEBHOOK      = "https://discord.com/api/webhooks/..."
@@ -92,7 +93,24 @@ local TARGETS = {
     },
 }
 
-local STAT_CUBE_ITEM_ID = "reroll_stat_all"
+local STAT_CUBE_ITEM_ID     = "reroll_stat_all"
+local SPECIFIC_CUBE_ITEM_ID = "reroll_stat_specific"
+local TRANSFER_GOLD_PER_LINE = 5000
+
+local TARGET_STAT_MIN_ORD = 9  -- A+ (tat ca 3 dong phai >= A+ moi Evol)
+local PROTECTED_MIN_ORD   = 11 -- S tro len (S=11, S+=12, SS=13, SSS=14) -> GIU TUYET DOI!
+
+local STAT_KEYS_ORDER = {
+    { traitKey = "potency_stat", fuseName = "Attack",   label = "DMG" },
+    { traitKey = "speed_stat",   fuseName = "Cooldown", label = "SPA" },
+    { traitKey = "range_stat",   fuseName = "Range",    label = "RNG" },
+}
+
+local EVOLVED_TARGET_SET = {
+    ishmael_evolved  = true,
+    aqua_evolved     = true,
+    darkness_evolved = true,
+}
 
 local GRADE_ORDER = {
     ["SSS"] = 14, ["SS"] = 13, ["S+"] = 12, ["S"] = 11, ["S-"] = 10,
@@ -235,6 +253,8 @@ task.spawn(function()
         PauseNousigiJoiners = true,
         AutoBuyItem         = true,
         AutoRollBeforeEvol  = true,
+        AutoRollSpecific    = true,
+        AutoTransferStat    = true,
         AutoRollSummer      = true,
         AutoEquipSlots      = true,
         SendWebhook         = true,
@@ -383,8 +403,8 @@ task.spawn(function()
     end
 
     local Main = Instance.new("Frame")
-    Main.Size = UDim2.fromOffset(290, 412)
-    Main.Position = UDim2.new(0, 318, 0, 90)
+    Main.Size = UDim2.fromOffset(290, 480)
+    Main.Position = UDim2.new(0, 318, 0, 72)
     Main.BackgroundColor3 = Theme.Bg
     Main.BorderSizePixel = 0
     Main.ClipsDescendants = true
@@ -629,13 +649,15 @@ task.spawn(function()
         refresh()
     end
 
-    AddToggleRow(2, "Bat Auto Evol Stat", function() return Config.Enabled end, function(v) Config.Enabled = v end)
-    AddToggleRow(3, "Tam tat Auto Joiner Nousigi", function() return Config.PauseNousigiJoiners end, function(v) Config.PauseNousigiJoiners = v end)
-    AddToggleRow(4, "Tu mua do Evol (5k Pearls)", function() return Config.AutoBuyItem end, function(v) Config.AutoBuyItem = v end)
-    AddToggleRow(5, "Roll All 1 lan truoc khi Evol", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
-    AddToggleRow(6, "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
-    AddToggleRow(7, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
-    AddToggleRow(8, "Gui Discord Webhook (SS/SSS ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
+    AddToggleRow(2,  "Bat Auto Evol Stat", function() return Config.Enabled end, function(v) Config.Enabled = v end)
+    AddToggleRow(3,  "Tam tat Auto Joiner Nousigi", function() return Config.PauseNousigiJoiners end, function(v) Config.PauseNousigiJoiners = v end)
+    AddToggleRow(4,  "Tu mua do Evol (5k Pearls)", function() return Config.AutoBuyItem end, function(v) Config.AutoBuyItem = v end)
+    AddToggleRow(5,  "Roll All 1 lan (khi 3 dong < A+)", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
+    AddToggleRow(6,  "Roll 1 Stat (len A+, giu >= S)", function() return Config.AutoRollSpecific end, function(v) Config.AutoRollSpecific = v end)
+    AddToggleRow(7,  "Transfer A+/S- tu F/W/A da Evol", function() return Config.AutoTransferStat end, function(v) Config.AutoTransferStat = v end)
+    AddToggleRow(8,  "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
+    AddToggleRow(9,  "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
+    AddToggleRow(10, "Gui Discord Webhook (SS/SSS ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
 
     local RunBtn = Instance.new("TextButton")
     RunBtn.Size = UDim2.new(1, 0, 0, 28)
@@ -645,7 +667,7 @@ task.spawn(function()
     RunBtn.TextColor3 = Color3.new(1, 1, 1)
     RunBtn.Text = ">  Kiem tra & Chay ngay"
     RunBtn.AutoButtonColor = false
-    RunBtn.LayoutOrder = 9
+    RunBtn.LayoutOrder = 11
     RunBtn.Parent = Body
     corner(RunBtn, 6)
 
@@ -657,7 +679,7 @@ task.spawn(function()
     TestWhBtn.TextColor3 = Theme.Gold
     TestWhBtn.Text = "Test Webhook Ping"
     TestWhBtn.AutoButtonColor = false
-    TestWhBtn.LayoutOrder = 10
+    TestWhBtn.LayoutOrder = 12
     TestWhBtn.Parent = Body
     corner(TestWhBtn, 6)
     stroke(TestWhBtn, Theme.Gold)
@@ -894,6 +916,12 @@ task.spawn(function()
         return v and tonumber(v.Value) or 0
     end
 
+    local function getGoldAmount()
+        local st = lp:FindFirstChild("_stats")
+        local v = st and st:FindFirstChild("gold_amount")
+        return v and tonumber(v.Value) or 0
+    end
+
     local function getItemCount(session, itemId)
         if session and session.inventory and type(session.inventory.get_number_of_owned_item) == "function" then
             local ok, n = pcall(function() return session.inventory:get_number_of_owned_item(itemId) end)
@@ -973,8 +1001,10 @@ task.spawn(function()
 
         local pingId = getPingUserId()
         local pearlsNow = getSummerPearls()
+        local goldNow = getGoldAmount()
         local sNow = select(1, findSessionAndCollection())
         local cubesNow = sNow and getItemCount(sNow, STAT_CUBE_ITEM_ID) or 0
+        local specCubesNow = sNow and getItemCount(sNow, SPECIFIC_CUBE_ITEM_ID) or 0
         local minKeep = getMinPearlsToKeep()
 
         if pingId == "" then
@@ -994,14 +1024,14 @@ task.spawn(function()
                 title = "🔔 Test Webhook Ping (" .. minPingGrade .. " / SSS)",
                 color = 0xFACC15,
                 fields = {
-                    { name = "Tai khoan",     value = "**" .. userName .. "**", inline = true },
-                    { name = "Ping User ID",  value = "`" .. pingId .. "`",     inline = true },
-                    { name = "Stat Cubes",    value = tostring(cubesNow),       inline = true },
-                    { name = "Summer Pearls", value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
-                    { name = "Giu Pearls",    value = fmtPearlsShort(minKeep),  inline = true },
-                    { name = "Auto Roll",     value = Config.AutoRollSummer and "Bat" or "Tat", inline = true },
+                    { name = "Tai khoan",       value = "**" .. userName .. "**", inline = true },
+                    { name = "Ping User ID",    value = "`" .. pingId .. "`",     inline = true },
+                    { name = "Stat Cubes (All)",value = tostring(cubesNow),       inline = true },
+                    { name = "Perfect Cubes",   value = tostring(specCubesNow),   inline = true },
+                    { name = "Gold",            value = fmtPearlsShort(goldNow),  inline = true },
+                    { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v1.2.3 • Chi ping khi ra stat tu " .. minPingGrade .. " tro len (SS / SSS)" },
+                footer = { text = "AA_AutoEvolStat v2.0.0 • A+ Roll 1 Stat + Transfer A+/S- | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1151,7 +1181,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v1.2.3 • Summer Pearls con lai: %d (%s)", pearlsLeft, fmtPearlsShort(pearlsLeft)) },
+                footer = { text = string.format("AA_AutoEvolStat v2.0.0 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1384,16 +1414,22 @@ task.spawn(function()
                 return false
             end
 
-            -- BUOC 1: QUET & EVOL CAC UNIT MUC TIEU DA DU >= 7,500 TAKEDOWNS
+            -- BUOC 1: QUET & XU LY CAC UNIT MUC TIEU F/W/A DA DU >= 7,500 TAKEDOWNS
+            -- (1A+4A Roll All -> Roll 1 Stat len A+ -> 2B+3A Transfer A+/S- -> Evol / Gold fallback)
             local readyQueue = collectReadyQueue()
             local evolvedCount = 0
             local whFailCount = 0
             local lastWhErr = ""
             local rolledPulls = 0
-            local skippedNoCube = 0
+            local skippedIncomplete = 0
+            local totalSpecUsed = 0
+            local totalTransfers = 0
             local whConfigured = (getWebhookUrl() ~= "")
-            print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes: %d | Pearls: %d | WH=%s",
-                #readyQueue, MIN_TAKEDOWNS, getItemCount(session, STAT_CUBE_ITEM_ID), getSummerPearls(),
+            print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes(All): %d | Perfect(1): %d | Gold: %d | Pearls: %d | WH=%s",
+                #readyQueue, MIN_TAKEDOWNS,
+                getItemCount(session, STAT_CUBE_ITEM_ID),
+                getItemCount(session, SPECIFIC_CUBE_ITEM_ID),
+                getGoldAmount(), getSummerPearls(),
                 whConfigured and "OK" or "CHUA_CAU_HINH"))
 
             if Config.SendWebhook and not whConfigured and #readyQueue > 0 then
@@ -1401,7 +1437,10 @@ task.spawn(function()
                 task.wait(0.8)
             end
 
-            local function hasValidTraitStats(u)
+            -- Nhom helper xu ly Stat / Roll 1 Stat / Transfer vao 1 bang de tranh cham gioi han 200 local Luau
+            local StatOps = {}
+
+            function StatOps.hasValid(u)
                 if type(u) ~= "table" or type(u.trait_stats) ~= "table" then return false end
                 local ts = u.trait_stats
                 return type(ts.potency_stat) == "number"
@@ -1409,8 +1448,8 @@ task.spawn(function()
                     and type(ts.range_stat) == "number"
             end
 
-            local function copyTraitStats(u)
-                if not hasValidTraitStats(u) then return nil end
+            function StatOps.copy(u)
+                if not StatOps.hasValid(u) then return nil end
                 return {
                     potency_stat = u.trait_stats.potency_stat,
                     speed_stat   = u.trait_stats.speed_stat,
@@ -1418,12 +1457,402 @@ task.spawn(function()
                 }
             end
 
-            local function statsChanged(beforeTs, u)
-                if not beforeTs or not hasValidTraitStats(u) then return false end
+            function StatOps.changed(beforeTs, u)
+                if not beforeTs or not StatOps.hasValid(u) then return false end
                 local ts = u.trait_stats
                 return ts.potency_stat ~= beforeTs.potency_stat
                     or ts.speed_stat ~= beforeTs.speed_stat
                     or ts.range_stat ~= beforeTs.range_stat
+            end
+
+            function StatOps.evalLines(u)
+                local res = {}
+                if not StatOps.hasValid(u) then return res, false end
+                local uid = u.unit_id
+                for _, def in ipairs(STAT_KEYS_ORDER) do
+                    local raw = u.trait_stats[def.traitKey]
+                    local rk, pct = calcUnitStatRank(uid, def.traitKey, raw)
+                    local ord = GRADE_ORDER[rk] or 0
+                    res[def.traitKey] = {
+                        traitKey = def.traitKey,
+                        fuseName = def.fuseName,
+                        label    = def.label,
+                        raw      = raw,
+                        rank     = rk,
+                        pct      = pct,
+                        ord      = ord,
+                    }
+                end
+                return res, true
+            end
+
+            function StatOps.missingBelowAPlus(u)
+                local eval, ok = StatOps.evalLines(u)
+                local missing = {}
+                if not ok then
+                    for _, def in ipairs(STAT_KEYS_ORDER) do table.insert(missing, def) end
+                    return missing
+                end
+                for _, def in ipairs(STAT_KEYS_ORDER) do
+                    local info = eval[def.traitKey]
+                    if not info or info.ord < TARGET_STAT_MIN_ORD then
+                        table.insert(missing, def)
+                    end
+                end
+                return missing
+            end
+
+            function StatOps.hasAnyAtLeast(u, minOrd)
+                local eval, ok = StatOps.evalLines(u)
+                if not ok then return false end
+                for _, def in ipairs(STAT_KEYS_ORDER) do
+                    local info = eval[def.traitKey]
+                    if info and info.ord >= minOrd then return true end
+                end
+                return false
+            end
+
+            function StatOps.hasProtectedTrait(u)
+                if type(u) ~= "table" or type(u.traits) ~= "table" then return false end
+                if traitCore and type(traitCore.unit_has_mythic_trait) == "function" then
+                    local okM, isM = pcall(traitCore.unit_has_mythic_trait, u)
+                    if okM and isM == true then return true end
+                end
+                for _, tr in pairs(u.traits) do
+                    if type(tr) == "table" and tr.trait then
+                        if traitCore and type(traitCore.get_trait_rarity) == "function" then
+                            local okR, rar = pcall(traitCore.get_trait_rarity, tr.trait, tr.tier)
+                            if okR and (rar == "Mythic" or rar == "Secret") then return true end
+                        end
+                        local low = string.lower(tostring(tr.trait))
+                        if low:find("unique") or low:find("golden") or low:find("divine") or low:find("celestial") or low:find("reaper") then
+                            return true
+                        end
+                    end
+                end
+                return false
+            end
+
+            -- KHIEN BAO VE TUYET DOI CHO PHOI TRANSFER (2B: CHI F/W/A DA EVOL, KHONG CO BAT KY DONG >= S!)
+            function StatOps.isSafeEvolvedDonor(uuid, u, receiverUuid)
+                if type(u) ~= "table" then return false, nil end
+                if tostring(uuid) == tostring(receiverUuid) then return false, nil end
+                if not EVOLVED_TARGET_SET[u.unit_id] then return false, nil end
+                if protectedUuids[uuid] or findEquippedSlotOf(uuid) ~= nil then return false, nil end
+                if isUnitLocked(u) or u._locked == true or u.locked == true or u.favorite == true or u._favorite == true then return false, nil end
+                if u.shiny == true then return false, nil end
+                if StatOps.hasProtectedTrait(u) then return false, nil end
+
+                local eval, ok = StatOps.evalLines(u)
+                if not ok then return false, nil end -- Fail-closed: khong doc duoc stat -> KHONG hien te!
+
+                -- TUYET DOI GIU UNIT CO BAT KY 1 DONG NAO TU S TRO LEN (S=11, S+=12, SS=13, SSS=14)
+                for _, def in ipairs(STAT_KEYS_ORDER) do
+                    local info = eval[def.traitKey]
+                    if not info or info.ord <= 0 or info.ord >= PROTECTED_MIN_ORD then
+                        return false, nil
+                    end
+                end
+                return true, eval
+            end
+
+            -- Chon phoi tot nhat (3A: uu tien S- truoc A+, gom duoc nhieu dong thieu nhat)
+            function StatOps.findBestDonor(receiverUuid, missingDefs, excludeUuids)
+                local owned = getOwned()
+                local best = nil
+                for k, u in pairs(owned) do
+                    if type(u) == "table" then
+                        local dUuid = tostring(u.uuid or k)
+                        if not (excludeUuids and excludeUuids[dUuid]) then
+                            local safe, eval = StatOps.isSafeEvolvedDonor(dUuid, u, receiverUuid)
+                            if safe and eval then
+                                local matched = {}
+                                local score = 0
+                                for _, def in ipairs(missingDefs) do
+                                    local info = eval[def.traitKey]
+                                    if info and info.ord >= TARGET_STAT_MIN_ORD and info.ord < PROTECTED_MIN_ORD then
+                                        table.insert(matched, { def = def, info = info })
+                                        if info.ord == 10 then -- S- (uu tien cao nhat - 3A)
+                                            score += 1000 + (info.raw * 10)
+                                        else -- A+ (ord == 9)
+                                            score += 200 + (info.raw * 10)
+                                        end
+                                    end
+                                end
+                                if #matched > 0 then
+                                    -- Tie-breaker: cung muc do khop thi hien te con it dong A+/S- du thua hon truoc
+                                    local matchedKeys = {}
+                                    for _, m in ipairs(matched) do matchedKeys[m.def.traitKey] = true end
+                                    local unusedGood = 0
+                                    for _, def in ipairs(STAT_KEYS_ORDER) do
+                                        if not matchedKeys[def.traitKey] then
+                                            local inf = eval[def.traitKey]
+                                            if inf and inf.ord >= TARGET_STAT_MIN_ORD then
+                                                unusedGood += (inf.ord == 10) and 3 or 1
+                                            end
+                                        end
+                                    end
+                                    score -= unusedGood * 5
+                                    -- Sap xep matched: S- truoc A+ (neu thieu Gold phai cat bot dong -> giu S-!)
+                                    table.sort(matched, function(a, b)
+                                        if a.info.ord ~= b.info.ord then return a.info.ord > b.info.ord end
+                                        return a.info.raw > b.info.raw
+                                    end)
+                                    if not best or score > best.score then
+                                        best = {
+                                            uuid    = dUuid,
+                                            unitId  = u.unit_id,
+                                            matched = matched,
+                                            score   = score,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                return best
+            end
+
+            -- Roll All 1 lan (co xac minh doi stat/tru Cube + chong lag)
+            function StatOps.doRollAllVerified(uuid, meta)
+                local curU = getOwned()[uuid]
+                local cubesBefore = getItemCount(session, STAT_CUBE_ITEM_ID)
+                local beforeTs = StatOps.copy(curU)
+                local beforeLuck = (type(curU) == "table" and tonumber(curU.stat_luck)) or 0
+                local beforeSum = formatStatsInline(curU and curU.unit_id or meta.unitId, beforeTs)
+                local rollStatsEvt, rollLuckEvt, lastMsg = nil, false, ""
+                local c1, c2, c3 = nil, nil, nil
+
+                if s2c then
+                    local r1 = s2c:FindFirstChild("unit_base_stats_changed")
+                    if r1 and r1:IsA("RemoteEvent") then
+                        c1 = r1.OnClientEvent:Connect(function(uId, newTs)
+                            if tostring(uId) == tostring(uuid) and type(newTs) == "table" then rollStatsEvt = newTs end
+                        end)
+                    end
+                    local r2 = s2c:FindFirstChild("unit_stat_luck_changed")
+                    if r2 and r2:IsA("RemoteEvent") then
+                        c2 = r2.OnClientEvent:Connect(function(uId)
+                            if tostring(uId) == tostring(uuid) then rollLuckEvt = true end
+                        end)
+                    end
+                    local r3 = s2c:FindFirstChild("show_message")
+                    if r3 and r3:IsA("RemoteEvent") then
+                        c3 = r3.OnClientEvent:Connect(function(msgTxt)
+                            if msgTxt ~= nil and tostring(msgTxt) ~= "" then lastMsg = tostring(msgTxt) end
+                        end)
+                    end
+                end
+
+                local okDone = false
+                for rollTry = 1, 2 do
+                    if not isAlive() or stopRequested then break end
+                    if rollTry > 1 then
+                        local preU = getOwned()[uuid]
+                        local preC = getItemCount(session, STAT_CUBE_ITEM_ID)
+                        local preL = (type(preU) == "table" and tonumber(preU.stat_luck)) or beforeLuck
+                        if rollStatsEvt ~= nil or rollLuckEvt or StatOps.changed(beforeTs, preU) or preC < cubesBefore or preL < beforeLuck then
+                            okDone = true
+                        end
+                    end
+                    if not okDone then
+                        rollStatsEvt = nil; rollLuckEvt = false; lastMsg = ""
+                        SetStatus(string.format("Roll All %s%s...", meta.name, rollTry > 1 and " (#2)" or ""), Theme.Accent)
+                        local okR, resR = invokeRemote("reroll_base_stats_all", uuid)
+                        if not okR then
+                            lastMsg = tostring(resR)
+                        else
+                            local dead = os.clock() + 3.5
+                            while isAlive() and not stopRequested and os.clock() < dead do
+                                local cU = getOwned()[uuid]
+                                local cC = getItemCount(session, STAT_CUBE_ITEM_ID)
+                                local cL = (type(cU) == "table" and tonumber(cU.stat_luck)) or beforeLuck
+                                if rollStatsEvt ~= nil or rollLuckEvt or StatOps.changed(beforeTs, cU) or cC < cubesBefore or cL < beforeLuck then
+                                    okDone = true
+                                    break
+                                end
+                                task.wait(0.15)
+                            end
+                        end
+                    end
+                    if okDone then break elseif rollTry == 1 then task.wait(0.9) end
+                end
+
+                if c1 then pcall(function() c1:Disconnect() end) end
+                if c2 then pcall(function() c2:Disconnect() end) end
+                if c3 then pcall(function() c3:Disconnect() end) end
+
+                if okDone then
+                    task.wait(0.35)
+                    local afterU = getOwned()[uuid]
+                    local afterTs = rollStatsEvt or StatOps.copy(afterU)
+                    local afterSum = formatStatsInline(afterU and afterU.unit_id or meta.unitId, afterTs)
+                    return true, string.format("RollAll(`%s`->`%s`)", beforeSum, afterSum)
+                end
+                return false, (lastMsg ~= "" and lastMsg or "server khong doi stat")
+            end
+
+            -- Roll 1 Stat (Perfect Stat Cube: reroll_base_stats_specific) co xac minh + bao ve tuyet doi >= A+
+            function StatOps.doRollSpecificVerified(uuid, meta, def)
+                local curU = getOwned()[uuid]
+                local evalNow = select(1, StatOps.evalLines(curU))
+                if evalNow[def.traitKey] and evalNow[def.traitKey].ord >= TARGET_STAT_MIN_ORD then
+                    return true, "already_ok"
+                end
+                local cubesBefore = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
+                if cubesBefore < 1 then return false, "no_specific_cube" end
+
+                local beforeVal = (type(curU) == "table" and type(curU.trait_stats) == "table") and curU.trait_stats[def.traitKey] or nil
+                local beforeLuck = (type(curU) == "table" and tonumber(curU.stat_luck)) or 0
+                local evtSeen, luckSeen, lastMsg = false, false, ""
+                local c1, c2, c3 = nil, nil, nil
+
+                if s2c then
+                    local r1 = s2c:FindFirstChild("unit_base_stats_changed")
+                    if r1 and r1:IsA("RemoteEvent") then
+                        c1 = r1.OnClientEvent:Connect(function(uId, newTs)
+                            if tostring(uId) == tostring(uuid) and type(newTs) == "table" then evtSeen = true end
+                        end)
+                    end
+                    local r2 = s2c:FindFirstChild("unit_stat_luck_changed")
+                    if r2 and r2:IsA("RemoteEvent") then
+                        c2 = r2.OnClientEvent:Connect(function(uId)
+                            if tostring(uId) == tostring(uuid) then luckSeen = true end
+                        end)
+                    end
+                    local r3 = s2c:FindFirstChild("show_message")
+                    if r3 and r3:IsA("RemoteEvent") then
+                        c3 = r3.OnClientEvent:Connect(function(msgTxt)
+                            if msgTxt ~= nil and tostring(msgTxt) ~= "" then lastMsg = tostring(msgTxt) end
+                        end)
+                    end
+                end
+
+                local okDone = false
+                for rTry = 1, 2 do
+                    if not isAlive() or stopRequested then break end
+                    if rTry > 1 then
+                        local pU = getOwned()[uuid]
+                        local pV = (type(pU) == "table" and type(pU.trait_stats) == "table") and pU.trait_stats[def.traitKey] or nil
+                        local pC = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
+                        local pL = (type(pU) == "table" and tonumber(pU.stat_luck)) or beforeLuck
+                        if evtSeen or luckSeen or pV ~= beforeVal or pC < cubesBefore or pL < beforeLuck then
+                            okDone = true
+                        end
+                    end
+                    if not okDone then
+                        evtSeen = false; luckSeen = false; lastMsg = ""
+                        local okR, resR = invokeRemote("reroll_base_stats_specific", uuid, def.traitKey)
+                        if not okR then
+                            lastMsg = tostring(resR)
+                        else
+                            local dead = os.clock() + 3.2
+                            while isAlive() and not stopRequested and os.clock() < dead do
+                                local cU = getOwned()[uuid]
+                                local cV = (type(cU) == "table" and type(cU.trait_stats) == "table") and cU.trait_stats[def.traitKey] or nil
+                                local cC = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
+                                local cL = (type(cU) == "table" and tonumber(cU.stat_luck)) or beforeLuck
+                                if evtSeen or luckSeen or cV ~= beforeVal or cC < cubesBefore or cL < beforeLuck then
+                                    okDone = true
+                                    break
+                                end
+                                task.wait(0.12)
+                            end
+                        end
+                    end
+                    if okDone then break elseif rTry == 1 then task.wait(0.6) end
+                end
+
+                if c1 then pcall(function() c1:Disconnect() end) end
+                if c2 then pcall(function() c2:Disconnect() end) end
+                if c3 then pcall(function() c3:Disconnect() end) end
+
+                if okDone then
+                    task.wait(0.28)
+                    return true, "ok"
+                end
+                return false, (lastMsg ~= "" and lastMsg or "specific_roll_unverified")
+            end
+
+            -- Transfer Potential (unit_fuse_stats) tu phoi F/W/A da Evol -> Receiver chua Evol
+            function StatOps.doTransferVerified(donorUuid, receiverUuid, fuseLines)
+                -- Kiem tra lai khien bao ve ngay truoc khi goi remote (KHONG BAO GIO bo qua!)
+                local curDonor = getOwned()[donorUuid]
+                local safeNow = select(1, StatOps.isSafeEvolvedDonor(donorUuid, curDonor, receiverUuid))
+                if not safeNow then
+                    return false, "donor_failed_safety_guard", nil
+                end
+
+                local curRec = getOwned()[receiverUuid]
+                local recEval = select(1, StatOps.evalLines(curRec))
+                local toFuse = {}
+                local toReceive = {}
+                for _, item in ipairs(fuseLines) do
+                    local rInfo = recEval and recEval[item.def.traitKey]
+                    -- Khong bao gio transfer de len dong da >= A+ (dac biet S/S+/SS/SSS!) tren receiver
+                    if not rInfo or rInfo.ord < TARGET_STAT_MIN_ORD then
+                        toFuse[item.def.fuseName] = true
+                    end
+                end
+                if next(toFuse) == nil then
+                    return false, "empty_fuse_lines", nil
+                end
+                for _, def in ipairs(STAT_KEYS_ORDER) do
+                    if not toFuse[def.fuseName] then
+                        toReceive[def.fuseName] = true
+                    end
+                end
+
+                local fuseResult, statsUpdated, lastMsg = nil, false, ""
+                local c1, c2, c3 = nil, nil, nil
+                if s2c then
+                    local r1 = s2c:FindFirstChild("show_unit_result_on_stat_fuse_ui")
+                    if r1 and r1:IsA("RemoteEvent") then
+                        c1 = r1.OnClientEvent:Connect(function(recId, resTbl)
+                            if tostring(recId) == tostring(receiverUuid) then
+                                fuseResult = (type(resTbl) == "table") and resTbl or {}
+                            end
+                        end)
+                    end
+                    local r2 = s2c:FindFirstChild("unit_base_stats_changed")
+                    if r2 and r2:IsA("RemoteEvent") then
+                        c2 = r2.OnClientEvent:Connect(function(uId)
+                            if tostring(uId) == tostring(receiverUuid) then statsUpdated = true end
+                        end)
+                    end
+                    local r3 = s2c:FindFirstChild("show_message")
+                    if r3 and r3:IsA("RemoteEvent") then
+                        c3 = r3.OnClientEvent:Connect(function(msgTxt)
+                            if msgTxt ~= nil and tostring(msgTxt) ~= "" then lastMsg = tostring(msgTxt) end
+                        end)
+                    end
+                end
+
+                local okF, resF = invokeRemote("unit_fuse_stats", donorUuid, receiverUuid, toFuse, toReceive)
+                local confirmed = false
+                if okF then
+                    local dead = os.clock() + 4.5
+                    while isAlive() and not stopRequested and os.clock() < dead do
+                        if fuseResult ~= nil or getOwned()[donorUuid] == nil or statsUpdated then
+                            confirmed = true
+                            break
+                        end
+                        task.wait(0.15)
+                    end
+                else
+                    lastMsg = tostring(resF)
+                end
+
+                if c1 then pcall(function() c1:Disconnect() end) end
+                if c2 then pcall(function() c2:Disconnect() end) end
+                if c3 then pcall(function() c3:Disconnect() end) end
+
+                if confirmed then
+                    task.wait(0.45)
+                    return true, "ok", fuseResult
+                end
+                return false, (lastMsg ~= "" and lastMsg or "transfer_unconfirmed"), nil
             end
 
             for _, entry in ipairs(readyQueue) do
@@ -1432,335 +1861,386 @@ task.spawn(function()
                 local meta = entry.meta
                 local uObj = getOwned()[uuid]
                 if type(uObj) == "table" and uObj.unit_id == meta.unitId then
-                    local cubes = getItemCount(session, STAT_CUBE_ITEM_ID)
-                    if Config.AutoRollBeforeEvol and cubes < 1 then
-                        skippedNoCube += 1
-                        SetStatus(string.format("Bo qua %s (%d td): Het Stat Cube (0)!", meta.name, entry.td), Theme.Gold)
+                    local srvReady = dry and true or isServerEvolveReady(uuid)
+                    if not dry and not srvReady then
+                        task.wait(0.5)
+                        srvReady = isServerEvolveReady(uuid)
+                    end
+
+                    if not srvReady then
+                        SetStatus(string.format("Server bao %s chua san sang evol -> bo qua.", meta.name), Theme.Gold)
+                    elseif _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] and (os.clock() - _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid]) < 60 then
+                        print("[AA-AutoEvol] Bo qua " .. meta.name .. " (" .. uuid .. ") vi dang co luong khac xu ly.")
                     else
-                        local hasItem = getItemCount(session, meta.itemId) >= 1
-                        if not hasItem and Config.AutoBuyItem then
-                            local pearls = getSummerPearls()
-                            if pearls < meta.itemCost then
-                                SetStatus(string.format("Thieu Pearls mua %s (%d/%d).", meta.itemName, pearls, meta.itemCost), Theme.Gold)
-                            elseif dry then
-                                print(string.format("[AA-AutoEvol] [DRY-RUN] Se mua %s (%d Pearls).", meta.itemName, meta.itemCost))
-                                hasItem = true
+                        _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = os.clock()
+                        local prepNotes = {}
+                        local beforePrepSum = formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)
+                        local blockedByGold = false
+
+                        -- === BUOC 1A: ROLL ALL 1 LAN (CHI KHI CA 3 DONG DEU < A+ VA CON STAT CUBE; 4A: HET CUBE THI BO QUA SANG BUOC SAU) ===
+                        local alreadyHasAPlus = StatOps.hasAnyAtLeast(uObj, TARGET_STAT_MIN_ORD)
+                        local cubesAllNow = getItemCount(session, STAT_CUBE_ITEM_ID)
+                        if Config.AutoRollBeforeEvol and not alreadyHasAPlus and cubesAllNow >= 1 then
+                            if dry then
+                                table.insert(prepNotes, "[DRY] RollAll x1")
+                                print(string.format("[AA-AutoEvol] [DRY-RUN] %s (%s): 3 dong < A+ -> se Roll All 1 lan (con %d Cube).",
+                                    meta.name, beforePrepSum, cubesAllNow))
                             else
-                                SetStatus(string.format("Dang mua 1x %s...", meta.itemName), Theme.Accent)
-                                local okBuy, resBuy = invokeRemote("buy_item_generic", meta.itemId, "event", "event_shop", "1")
-                                if okBuy then
-                                    local wDead = os.clock() + 5
-                                    while os.clock() < wDead do
-                                        if getItemCount(session, meta.itemId) >= 1 then hasItem = true; break end
-                                        task.wait(0.25)
+                                local okRA, msgRA = StatOps.doRollAllVerified(uuid, meta)
+                                if okRA then
+                                    table.insert(prepNotes, msgRA)
+                                else
+                                    table.insert(prepNotes, "RollAll loi(" .. tostring(msgRA) .. ")")
+                                    warn("[AA-AutoEvol] Roll All khong xac nhan cho " .. meta.name .. ": " .. tostring(msgRA))
+                                end
+                                uObj = getOwned()[uuid] or uObj
+                            end
+                        elseif alreadyHasAPlus then
+                            table.insert(prepNotes, "Giu stat san(`" .. beforePrepSum .. "`)")
+                        elseif Config.AutoRollBeforeEvol and cubesAllNow < 1 then
+                            table.insert(prepNotes, "Het CubeAll(0)")
+                        end
+
+                        -- === BUOC 1B: ROLL 1 STAT (PERFECT STAT CUBE) CHO CAC DONG CON < A+ ===
+                        local specUsedForUnit = 0
+                        if Config.AutoRollSpecific and not stopRequested and isAlive() then
+                            local missingNow = StatOps.missingBelowAPlus(uObj)
+                            if #missingNow > 0 then
+                                local specAvail = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
+                                if dry then
+                                    local missNames = {}
+                                    for _, d in ipairs(missingNow) do table.insert(missNames, d.label) end
+                                    print(string.format("[AA-AutoEvol] [DRY-RUN] %s thieu A+ o [%s] | Perfect Cubes: %d",
+                                        meta.name, table.concat(missNames, ","), specAvail))
+                                    if specAvail > 0 then
+                                        table.insert(prepNotes, "[DRY] Roll1Stat(" .. table.concat(missNames, ",") .. ")")
                                     end
                                 else
-                                    SetStatus("Loi mua " .. meta.itemName .. ": " .. tostring(resBuy), Theme.Red)
+                                    local specFailStreak = 0
+                                    for _, def in ipairs(missingNow) do
+                                        while isAlive() and not stopRequested do
+                                            uObj = getOwned()[uuid] or uObj
+                                            local curEval = select(1, StatOps.evalLines(uObj))
+                                            local lineInfo = curEval[def.traitKey]
+                                            if lineInfo and lineInfo.ord >= TARGET_STAT_MIN_ORD then
+                                                break -- Da len >= A+ (A+/S-/S/S+/SS/SSS) -> DUNG NGAY!
+                                            end
+                                            local spLeft = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
+                                            if spLeft < 1 then break end
+                                            SetStatus(string.format("Roll 1 Stat [%s] %s (hien %s | con %d Perfect)...",
+                                                def.label, meta.name, lineInfo and lineInfo.rank or "?", spLeft), Theme.Accent)
+                                            local okSp, msgSp = StatOps.doRollSpecificVerified(uuid, meta, def)
+                                            if okSp then
+                                                if msgSp == "ok" then
+                                                    specUsedForUnit += 1
+                                                    totalSpecUsed += 1
+                                                end
+                                                specFailStreak = 0
+                                            else
+                                                specFailStreak += 1
+                                                warn("[AA-AutoEvol] Roll 1 Stat [" .. def.label .. "] loi: " .. tostring(msgSp))
+                                                if specFailStreak >= 2 then break end
+                                                task.wait(0.5)
+                                            end
+                                        end
+                                        if getItemCount(session, SPECIFIC_CUBE_ITEM_ID) < 1 or specFailStreak >= 2 then
+                                            break
+                                        end
+                                    end
+                                    if specUsedForUnit > 0 then
+                                        uObj = getOwned()[uuid] or uObj
+                                        table.insert(prepNotes, string.format("Roll1 x%d(`%s`)",
+                                            specUsedForUnit, formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)))
+                                    end
                                 end
                             end
                         end
 
-                        if hasItem then
-                            if dry then
-                                print(string.format("[AA-AutoEvol] [DRY-RUN] Se Roll All + Evol %s (%s).", meta.name, uuid))
-                            else
-                                local srvReady = isServerEvolveReady(uuid)
-                                if not srvReady then
-                                    task.wait(0.5)
-                                    srvReady = isServerEvolveReady(uuid)
+                        -- === BUOC 1C: HET CUC ROLL 1 STAT MA VAN CON < A+ -> TRANSFER TU PHOI F/W/A DA EVOL (2B + 3A) ===
+                        local tfTries, tfHits = 0, 0
+                        if Config.AutoTransferStat and not stopRequested and isAlive() then
+                            uObj = getOwned()[uuid] or uObj
+                            local triedDonors = {}
+                            for _ = 1, 40 do
+                                if not isAlive() or stopRequested then break end
+                                uObj = getOwned()[uuid] or uObj
+                                local missingNow = StatOps.missingBelowAPlus(uObj)
+                                if #missingNow == 0 then break end
+
+                                local donor = StatOps.findBestDonor(uuid, missingNow, triedDonors)
+                                if not donor then break end -- Het phoi F/W/A hop le!
+
+                                local goldNow = getGoldAmount()
+                                if goldNow < TRANSFER_GOLD_PER_LINE then
+                                    -- YEU CAU USER: Khong du Gold -> cu Evol binh thuong!
+                                    blockedByGold = true
+                                    table.insert(prepNotes, string.format("Thieu Gold(%d) -> Evol bth", goldNow))
+                                    SetStatus(string.format("%s: Co phoi Transfer nhung thieu Gold (%d/%d) -> Evol bth!",
+                                        meta.name, goldNow, TRANSFER_GOLD_PER_LINE), Theme.Gold)
+                                    break
                                 end
-                                if not srvReady then
-                                    SetStatus(string.format("Server bao %s chua san sang evol -> bo qua.", meta.name), Theme.Gold)
-                                elseif _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] and (os.clock() - _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid]) < 30 then
-                                    print("[AA-AutoEvol] Bo qua " .. meta.name .. " (" .. uuid .. ") vi dang co luong khac xu ly.")
+
+                                local maxLinesByGold = math.max(1, math.floor(goldNow / TRANSFER_GOLD_PER_LINE))
+                                local fuseLines = {}
+                                local lineDesc = {}
+                                for i = 1, math.min(#donor.matched, maxLinesByGold) do
+                                    local m = donor.matched[i]
+                                    table.insert(fuseLines, m)
+                                    table.insert(lineDesc, m.def.label .. ":" .. m.info.rank)
+                                end
+
+                                if dry then
+                                    print(string.format("[AA-AutoEvol] [DRY-RUN] Se Transfer [%s] tu phoi %s (%s) -> %s (ton %d Gold, hien %d Gold).",
+                                        table.concat(lineDesc, ","), donor.unitId, donor.uuid, meta.name, #fuseLines * TRANSFER_GOLD_PER_LINE, goldNow))
+                                    table.insert(prepNotes, "[DRY] Transfer(" .. table.concat(lineDesc, ",") .. ")")
+                                    break
+                                end
+
+                                triedDonors[donor.uuid] = true
+                                SetStatus(string.format("Transfer [%s] -> %s (%dk Gold)...",
+                                    table.concat(lineDesc, ","), meta.name, (#fuseLines * TRANSFER_GOLD_PER_LINE) / 1000), Theme.Accent)
+
+                                local okTf, msgTf, resTbl = StatOps.doTransferVerified(donor.uuid, uuid, fuseLines)
+                                if not okTf and tostring(msgTf):lower():find("equip") and findEquippedSlotOf(uuid) then
+                                    -- Neu server tu choi vi receiver dang trang bi -> thao ra thu lai 1 lan
+                                    unequipVerified(findEquippedSlotOf(uuid), uuid)
+                                    okTf, msgTf, resTbl = StatOps.doTransferVerified(donor.uuid, uuid, fuseLines)
+                                end
+
+                                if okTf then
+                                    tfTries += 1
+                                    totalTransfers += 1
+                                    local hitAny = false
+                                    if type(resTbl) == "table" then
+                                        for _, won in pairs(resTbl) do
+                                            if won == true then hitAny = true; tfHits += 1 end
+                                        end
+                                    else
+                                        -- Kiem tra lai xem co dong nao len >= A+ sau fuse khong
+                                        local afterTfU = getOwned()[uuid]
+                                        if afterTfU and #StatOps.missingBelowAPlus(afterTfU) < #missingNow then
+                                            hitAny = true; tfHits += 1
+                                        end
+                                    end
+                                    print(string.format("[AA-AutoEvol] Transfer #%d (%s) -> %s | ket qua: %s",
+                                        tfTries, table.concat(lineDesc, ","), meta.name, hitAny and "THANH CONG" or "XIT 50/50"))
                                 else
-                                    _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = os.clock()
-                                    local rollOk = true
-                                    local rollInfoText = "⏭️ Da tat tuy chon Roll All"
-
-                                    if Config.AutoRollBeforeEvol then
-                                        rollOk = false
-                                        local cubesBeforeRoll = getItemCount(session, STAT_CUBE_ITEM_ID)
-                                        local beforeRollTs = copyTraitStats(uObj)
-                                        local beforeLuck = tonumber(uObj.stat_luck) or 0
-                                        local beforeRollSummary = formatStatsInline(uObj.unit_id or meta.unitId, beforeRollTs)
-                                        local rollStatsEvt, rollLuckEvt, lastRollServerMsg = nil, false, ""
-                                        local rStatsConn, rLuckConn, rMsgConn = nil, nil, nil
-
-                                        if s2c then
-                                            local remRStats = s2c:FindFirstChild("unit_base_stats_changed")
-                                            if remRStats and remRStats:IsA("RemoteEvent") then
-                                                rStatsConn = remRStats.OnClientEvent:Connect(function(uId, newTs)
-                                                    if tostring(uId) == tostring(uuid) and type(newTs) == "table" then
-                                                        rollStatsEvt = newTs
-                                                    end
-                                                end)
-                                            end
-                                            local remRLuck = s2c:FindFirstChild("unit_stat_luck_changed")
-                                            if remRLuck and remRLuck:IsA("RemoteEvent") then
-                                                rLuckConn = remRLuck.OnClientEvent:Connect(function(uId)
-                                                    if tostring(uId) == tostring(uuid) then
-                                                        rollLuckEvt = true
-                                                    end
-                                                end)
-                                            end
-                                            local remMsg = s2c:FindFirstChild("show_message")
-                                            if remMsg and remMsg:IsA("RemoteEvent") then
-                                                rMsgConn = remMsg.OnClientEvent:Connect(function(msgTxt)
-                                                    if msgTxt ~= nil and tostring(msgTxt) ~= "" then
-                                                        lastRollServerMsg = tostring(msgTxt)
-                                                    end
-                                                end)
-                                            end
-                                        end
-
-                                        for rollTry = 1, 2 do
-                                            if not isAlive() or stopRequested then break end
-                                            -- Neu lan 1 bi lag 4s roi moi ve du lieu trong luc cho retry -> dung ngay, tranh ton 2 Cube!
-                                            if rollTry > 1 then
-                                                local curPre = getOwned()[uuid]
-                                                local cubesPre = getItemCount(session, STAT_CUBE_ITEM_ID)
-                                                local luckPre = (type(curPre) == "table" and tonumber(curPre.stat_luck)) or beforeLuck
-                                                if rollStatsEvt ~= nil or rollLuckEvt or statsChanged(beforeRollTs, curPre) or cubesPre < cubesBeforeRoll or luckPre < beforeLuck then
-                                                    rollOk = true
-                                                    if type(curPre) == "table" then uObj = curPre end
-                                                end
-                                            end
-                                            if not rollOk then
-                                                rollStatsEvt = nil
-                                                rollLuckEvt = false
-                                                lastRollServerMsg = ""
-                                                SetStatus(string.format("Dang Roll All cho %s%s...",
-                                                    meta.name, rollTry > 1 and " (thu lai #2)" or ""), Theme.Accent)
-                                                local okRoll, resRoll = invokeRemote("reroll_base_stats_all", uuid)
-                                                if not okRoll then
-                                                    lastRollServerMsg = tostring(resRoll)
-                                                else
-                                                    local rDead = os.clock() + 3.5
-                                                    while isAlive() and not stopRequested and os.clock() < rDead do
-                                                        local curR = getOwned()[uuid]
-                                                        local cubesNowR = getItemCount(session, STAT_CUBE_ITEM_ID)
-                                                        local curLuckR = (type(curR) == "table" and tonumber(curR.stat_luck)) or beforeLuck
-                                                        if rollStatsEvt ~= nil
-                                                            or rollLuckEvt
-                                                            or statsChanged(beforeRollTs, curR)
-                                                            or cubesNowR < cubesBeforeRoll
-                                                            or curLuckR < beforeLuck
-                                                        then
-                                                            rollOk = true
-                                                            if type(curR) == "table" then uObj = curR end
-                                                            break
-                                                        end
-                                                        task.wait(0.15)
-                                                    end
-                                                end
-                                            end
-                                            if rollOk then
-                                                task.wait(0.35)
-                                                local freshR = getOwned()[uuid]
-                                                if type(freshR) == "table" then uObj = freshR end
-                                                local cubesAfterRoll = getItemCount(session, STAT_CUBE_ITEM_ID)
-                                                local afterRollTs = rollStatsEvt or copyTraitStats(uObj)
-                                                local afterRollSummary = formatStatsInline(uObj.unit_id or meta.unitId, afterRollTs)
-                                                if cubesAfterRoll < cubesBeforeRoll then
-                                                    rollInfoText = string.format("✅ Da roll (`%d → %d` Cube) | `%s` → `%s`",
-                                                        cubesBeforeRoll, cubesAfterRoll, beforeRollSummary, afterRollSummary)
-                                                else
-                                                    rollInfoText = string.format("✅ Da roll (`%s` → `%s`)",
-                                                        beforeRollSummary, afterRollSummary)
-                                                end
-                                                print(string.format("[AA-AutoEvol] Xac nhan Roll All OK cho %s: %s (cubes %d -> %d)",
-                                                    meta.name, beforeRollSummary .. " -> " .. afterRollSummary, cubesBeforeRoll, cubesAfterRoll))
-                                                break
-                                            elseif rollTry == 1 then
-                                                warn("[AA-AutoEvol] Roll All lan 1 chua xac nhan (" .. tostring(lastRollServerMsg) .. ") -> thu lai...")
-                                                task.wait(1.0)
-                                            end
-                                        end
-
-                                        if rStatsConn then pcall(function() rStatsConn:Disconnect() end) end
-                                        if rLuckConn then pcall(function() rLuckConn:Disconnect() end) end
-                                        if rMsgConn then pcall(function() rMsgConn:Disconnect() end) end
-
-                                        if not rollOk then
-                                            local reason = (lastRollServerMsg ~= "" and lastRollServerMsg) or "server khong doi stat/tru Cube"
-                                            SetStatus("CHUA ROLL DUOC " .. meta.name .. " (" .. reason .. ") -> Bo qua Evol!", Theme.Red)
-                                            warn("[AA-AutoEvol] Huy Evol " .. meta.name .. " vi Roll All khong xac nhan thanh cong: " .. reason)
-                                        end
+                                    warn("[AA-AutoEvol] Transfer that bai (" .. tostring(msgTf) .. ") -> thu phoi khac/dung.")
+                                    if tostring(msgTf):lower():find("gold") then
+                                        blockedByGold = true
+                                        table.insert(prepNotes, "Thieu Gold -> Evol bth")
+                                        break
                                     end
-
-                                    if rollOk and isAlive() and not stopRequested then
-                                        -- Snapshot tat ca unit da evol co san + nghe unit_added / unit_base_stats_changed
-                                        -- vi AA evolve_unit xoa old_uuid (unit_removed) va tao unit moi voi UUID MOI (unit_added)!
-                                        local beforeEvolvedUuids = {}
-                                        for k, u in pairs(getOwned()) do
-                                            if type(u) == "table" and u.unit_id == meta.evolvedId then
-                                                beforeEvolvedUuids[tostring(k)] = true
-                                                if u.uuid ~= nil then beforeEvolvedUuids[tostring(u.uuid)] = true end
-                                            end
-                                        end
-                                        local oldShiny = (uObj.shiny == true)
-                                        local oldXp = tonumber(uObj.xp) or 0
-                                        local capturedAdded = nil
-                                        local capturedBaseStats = {}
-                                        local addedConn, statsConn = nil, nil
-
-                                        if s2c then
-                                            local remAdded = s2c:FindFirstChild("unit_added")
-                                            if remAdded and remAdded:IsA("RemoteEvent") then
-                                                addedConn = remAdded.OnClientEvent:Connect(function(p)
-                                                    if type(p) == "table" and p.unit_id == meta.evolvedId then
-                                                        local pid = tostring(p.uuid or "")
-                                                        if pid == "" or not beforeEvolvedUuids[pid] then
-                                                            capturedAdded = p
-                                                        end
-                                                    end
-                                                end)
-                                            end
-                                            local remStats = s2c:FindFirstChild("unit_base_stats_changed")
-                                            if remStats and remStats:IsA("RemoteEvent") then
-                                                statsConn = remStats.OnClientEvent:Connect(function(uId, newTs)
-                                                    if uId ~= nil and type(newTs) == "table" then
-                                                        capturedBaseStats[tostring(uId)] = newTs
-                                                    end
-                                                end)
-                                            end
-                                        end
-
-                                        SetStatus(string.format("Dang Evol %s -> %s...", meta.name, meta.evolvedName), Theme.Accent)
-                                        local okEv, resEv = invokeRemote("evolve_unit", uuid)
-                                        if okEv then
-                                            local evolvedOk = false
-                                            local evolvedUuid = nil
-                                            local evolvedObj = nil
-                                            local eDead = os.clock() + 8.0
-
-                                            while isAlive() and os.clock() < eDead do
-                                                local ownedNow = getOwned()
-
-                                                -- (A) Truong hop mutating cung UUID (legacy / tuong lai)
-                                                local sameU = ownedNow[uuid]
-                                                if type(sameU) == "table" and sameU.unit_id == meta.evolvedId then
-                                                    evolvedOk = true
-                                                    evolvedUuid = tostring(sameU.uuid or uuid)
-                                                    evolvedObj = sameU
-                                                    break
-                                                end
-
-                                                -- (B) Bat truc tiep tu server_to_client.unit_added
-                                                if type(capturedAdded) == "table" and capturedAdded.unit_id == meta.evolvedId then
-                                                    local cid = tostring(capturedAdded.uuid or "")
-                                                    evolvedOk = true
-                                                    evolvedUuid = (cid ~= "" and cid) or nil
-                                                    evolvedObj = (evolvedUuid and ownedNow[evolvedUuid]) or capturedAdded
-                                                    break
-                                                end
-
-                                                -- (C) Diff owned_units tim unit evolvedId moi xuat hien (UUID moi)
-                                                local bestCand, bestCandId, bestScore = nil, nil, -1e9
-                                                for k, u in pairs(ownedNow) do
-                                                    if type(u) == "table" and u.unit_id == meta.evolvedId then
-                                                        local uk = tostring(u.uuid or k)
-                                                        if not beforeEvolvedUuids[tostring(k)] and not beforeEvolvedUuids[uk] then
-                                                            local score = 0
-                                                            if (u.shiny == true) == oldShiny then score += 1000 end
-                                                            score -= math.abs((tonumber(u.xp) or 0) - oldXp) * 0.001
-                                                            if score > bestScore then
-                                                                bestScore = score
-                                                                bestCand = u
-                                                                bestCandId = uk
-                                                            end
-                                                        end
-                                                    end
-                                                end
-                                                if bestCand then
-                                                    evolvedOk = true
-                                                    evolvedUuid = bestCandId
-                                                    evolvedObj = bestCand
-                                                    break
-                                                end
-
-                                                -- (D) Fallback tu gia tri tra ve cua evolve_unit (neu server tra ve)
-                                                if type(resEv) == "table" and resEv.unit_id == meta.evolvedId then
-                                                    local rid = tostring(resEv.uuid or "")
-                                                    evolvedOk = true
-                                                    evolvedUuid = (rid ~= "" and rid) or nil
-                                                    evolvedObj = (evolvedUuid and ownedNow[evolvedUuid]) or resEv
-                                                    break
-                                                elseif type(resEv) == "string" and type(ownedNow[resEv]) == "table" and ownedNow[resEv].unit_id == meta.evolvedId then
-                                                    evolvedOk = true
-                                                    evolvedUuid = resEv
-                                                    evolvedObj = ownedNow[resEv]
-                                                    break
-                                                end
-
-                                                task.wait(0.2)
-                                            end
-
-                                            if evolvedOk and type(evolvedObj) == "table" then
-                                                -- Cho trait_stats moi dong bo day du truoc khi doc gui Webhook
-                                                local tsDead = os.clock() + 2.0
-                                                task.wait(0.4)
-                                                while isAlive() and os.clock() < tsDead do
-                                                    local freshU = evolvedUuid and getOwned()[evolvedUuid] or nil
-                                                    if type(freshU) == "table" then evolvedObj = freshU end
-                                                    if not hasValidTraitStats(evolvedObj) and evolvedUuid and type(capturedBaseStats[evolvedUuid]) == "table" then
-                                                        evolvedObj.trait_stats = capturedBaseStats[evolvedUuid]
-                                                    end
-                                                    if hasValidTraitStats(evolvedObj) then break end
-                                                    task.wait(0.15)
-                                                end
-                                                if evolvedUuid and type(capturedBaseStats[evolvedUuid]) == "table" then
-                                                    local freshFinal = getOwned()[evolvedUuid]
-                                                    if type(freshFinal) == "table" and hasValidTraitStats(freshFinal) then
-                                                        evolvedObj = freshFinal
-                                                    else
-                                                        evolvedObj.trait_stats = capturedBaseStats[evolvedUuid]
-                                                    end
-                                                end
-
-                                                evolvedCount += 1
-                                                local dedupKey = tostring(evolvedUuid or (meta.evolvedId .. "_" .. tostring(uuid)))
-                                                if isAlive() and not _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] then
-                                                    _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] = os.clock()
-                                                    local okW, infoW, statSum, didPing = sendEvolWebhook(
-                                                        meta,
-                                                        evolvedObj,
-                                                        getItemCount(session, STAT_CUBE_ITEM_ID),
-                                                        getSummerPearls(),
-                                                        entry.td,
-                                                        rollInfoText
-                                                    )
-                                                    if okW then
-                                                        SetStatus(string.format("Evol OK %s (%s)%s!",
-                                                            meta.name, statSum, didPing and " [PING SS+!]" or ""), Theme.Green)
-                                                    else
-                                                        whFailCount += 1
-                                                        lastWhErr = tostring(infoW)
-                                                        SetStatus(string.format("Evol OK %s nhung LOI WH: %s",
-                                                            meta.name, lastWhErr), Theme.Red)
-                                                    end
-                                                end
-                                                task.wait(0.65)
-                                            else
-                                                local oldGone = (getOwned()[uuid] == nil)
-                                                if oldGone then
-                                                    evolvedCount += 1
-                                                    SetStatus("Evol " .. meta.name .. " xong nhung khong tim thay UUID moi!", Theme.Gold)
-                                                    warn("[AA-AutoEvol] Old UUID bien mat nhung khong tim thay " .. meta.evolvedId .. " trong owned_units!")
-                                                else
-                                                    SetStatus("Het gio cho Evol " .. meta.name .. " (server khong phan hoi).", Theme.Gold)
-                                                end
-                                            end
-                                        else
-                                            SetStatus("Loi Evol " .. meta.name .. ": " .. tostring(resEv), Theme.Red)
-                                        end
-
-                                        if addedConn then pcall(function() addedConn:Disconnect() end) end
-                                        if statsConn then pcall(function() statsConn:Disconnect() end) end
-                                    end
-                                    _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
                                 end
+                            end
+                            if tfTries > 0 then
+                                uObj = getOwned()[uuid] or uObj
+                                table.insert(prepNotes, string.format("Transfer %d/%d OK(`%s`)",
+                                    tfHits, tfTries, formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)))
+                            end
+                        end
+
+                        -- === BUOC 1D: CONG QUYET DINH EVOL ===
+                        uObj = getOwned()[uuid] or uObj
+                        local finalMissing = StatOps.missingBelowAPlus(uObj)
+                        local canEvolve = (#finalMissing == 0) or blockedByGold
+
+                        if not canEvolve then
+                            skippedIncomplete += 1
+                            local missTags = {}
+                            for _, d in ipairs(finalMissing) do table.insert(missTags, d.label) end
+                            SetStatus(string.format("Bo qua Evol %s (%s): Thieu A+ o [%s] (het Perfect Cube & phoi)!",
+                                meta.name, formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats), table.concat(missTags, ",")), Theme.Gold)
+                            _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
+                        else
+                            -- Chi mua do Evol (5,000 Pearls) SAU KHI da du dieu kien Evol!
+                            local hasItem = getItemCount(session, meta.itemId) >= 1
+                            if not hasItem and Config.AutoBuyItem then
+                                local pearls = getSummerPearls()
+                                if pearls < meta.itemCost then
+                                    SetStatus(string.format("Thieu Pearls mua %s (%d/%d).", meta.itemName, pearls, meta.itemCost), Theme.Gold)
+                                elseif dry then
+                                    print(string.format("[AA-AutoEvol] [DRY-RUN] Se mua %s (%d Pearls).", meta.itemName, meta.itemCost))
+                                    hasItem = true
+                                else
+                                    SetStatus(string.format("Dang mua 1x %s...", meta.itemName), Theme.Accent)
+                                    local okBuy, resBuy = invokeRemote("buy_item_generic", meta.itemId, "event", "event_shop", "1")
+                                    if okBuy then
+                                        local wDead = os.clock() + 5
+                                        while os.clock() < wDead do
+                                            if getItemCount(session, meta.itemId) >= 1 then hasItem = true; break end
+                                            task.wait(0.25)
+                                        end
+                                    else
+                                        SetStatus("Loi mua " .. meta.itemName .. ": " .. tostring(resBuy), Theme.Red)
+                                    end
+                                end
+                            end
+
+                            local rollInfoText = (#prepNotes > 0) and table.concat(prepNotes, " -> ") or ("Stat truoc Evol: `" .. formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats) .. "`")
+
+                            if hasItem and dry then
+                                print(string.format("[AA-AutoEvol] [DRY-RUN] DU DIEU KIEN EVOL %s (%s) | %s", meta.name, uuid, rollInfoText))
+                                _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
+                            elseif hasItem and isAlive() and not stopRequested then
+                                local beforeEvolvedUuids = {}
+                                for k, u in pairs(getOwned()) do
+                                    if type(u) == "table" and u.unit_id == meta.evolvedId then
+                                        beforeEvolvedUuids[tostring(k)] = true
+                                        if u.uuid ~= nil then beforeEvolvedUuids[tostring(u.uuid)] = true end
+                                    end
+                                end
+                                local oldShiny = (uObj.shiny == true)
+                                local oldXp = tonumber(uObj.xp) or 0
+                                local capturedAdded = nil
+                                local capturedBaseStats = {}
+                                local addedConn, statsConn = nil, nil
+
+                                if s2c then
+                                    local remAdded = s2c:FindFirstChild("unit_added")
+                                    if remAdded and remAdded:IsA("RemoteEvent") then
+                                        addedConn = remAdded.OnClientEvent:Connect(function(p)
+                                            if type(p) == "table" and p.unit_id == meta.evolvedId then
+                                                local pid = tostring(p.uuid or "")
+                                                if pid == "" or not beforeEvolvedUuids[pid] then
+                                                    capturedAdded = p
+                                                end
+                                            end
+                                        end)
+                                    end
+                                    local remStats = s2c:FindFirstChild("unit_base_stats_changed")
+                                    if remStats and remStats:IsA("RemoteEvent") then
+                                        statsConn = remStats.OnClientEvent:Connect(function(uId, newTs)
+                                            if uId ~= nil and type(newTs) == "table" then
+                                                capturedBaseStats[tostring(uId)] = newTs
+                                            end
+                                        end)
+                                    end
+                                end
+
+                                SetStatus(string.format("Dang Evol %s -> %s...", meta.name, meta.evolvedName), Theme.Accent)
+                                local okEv, resEv = invokeRemote("evolve_unit", uuid)
+                                if okEv then
+                                    local evolvedOk = false
+                                    local evolvedUuid = nil
+                                    local evolvedObj = nil
+                                    local eDead = os.clock() + 8.0
+
+                                    while isAlive() and os.clock() < eDead do
+                                        local ownedNow = getOwned()
+                                        local sameU = ownedNow[uuid]
+                                        if type(sameU) == "table" and sameU.unit_id == meta.evolvedId then
+                                            evolvedOk = true
+                                            evolvedUuid = tostring(sameU.uuid or uuid)
+                                            evolvedObj = sameU
+                                            break
+                                        end
+                                        if type(capturedAdded) == "table" and capturedAdded.unit_id == meta.evolvedId then
+                                            local cid = tostring(capturedAdded.uuid or "")
+                                            evolvedOk = true
+                                            evolvedUuid = (cid ~= "" and cid) or nil
+                                            evolvedObj = (evolvedUuid and ownedNow[evolvedUuid]) or capturedAdded
+                                            break
+                                        end
+                                        local bestCand, bestCandId, bestScore = nil, nil, -1e9
+                                        for k, u in pairs(ownedNow) do
+                                            if type(u) == "table" and u.unit_id == meta.evolvedId then
+                                                local uk = tostring(u.uuid or k)
+                                                if not beforeEvolvedUuids[tostring(k)] and not beforeEvolvedUuids[uk] then
+                                                    local score = 0
+                                                    if (u.shiny == true) == oldShiny then score += 1000 end
+                                                    score -= math.abs((tonumber(u.xp) or 0) - oldXp) * 0.001
+                                                    if score > bestScore then
+                                                        bestScore = score
+                                                        bestCand = u
+                                                        bestCandId = uk
+                                                    end
+                                                end
+                                            end
+                                        end
+                                        if bestCand then
+                                            evolvedOk = true
+                                            evolvedUuid = bestCandId
+                                            evolvedObj = bestCand
+                                            break
+                                        end
+                                        if type(resEv) == "table" and resEv.unit_id == meta.evolvedId then
+                                            local rid = tostring(resEv.uuid or "")
+                                            evolvedOk = true
+                                            evolvedUuid = (rid ~= "" and rid) or nil
+                                            evolvedObj = (evolvedUuid and ownedNow[evolvedUuid]) or resEv
+                                            break
+                                        elseif type(resEv) == "string" and type(ownedNow[resEv]) == "table" and ownedNow[resEv].unit_id == meta.evolvedId then
+                                            evolvedOk = true
+                                            evolvedUuid = resEv
+                                            evolvedObj = ownedNow[resEv]
+                                            break
+                                        end
+                                        task.wait(0.2)
+                                    end
+
+                                    if evolvedOk and type(evolvedObj) == "table" then
+                                        local tsDead = os.clock() + 2.0
+                                        task.wait(0.4)
+                                        while isAlive() and os.clock() < tsDead do
+                                            local freshU = evolvedUuid and getOwned()[evolvedUuid] or nil
+                                            if type(freshU) == "table" then evolvedObj = freshU end
+                                            if not StatOps.hasValid(evolvedObj) and evolvedUuid and type(capturedBaseStats[evolvedUuid]) == "table" then
+                                                evolvedObj.trait_stats = capturedBaseStats[evolvedUuid]
+                                            end
+                                            if StatOps.hasValid(evolvedObj) then break end
+                                            task.wait(0.15)
+                                        end
+                                        if evolvedUuid and type(capturedBaseStats[evolvedUuid]) == "table" then
+                                            local freshFinal = getOwned()[evolvedUuid]
+                                            if type(freshFinal) == "table" and StatOps.hasValid(freshFinal) then
+                                                evolvedObj = freshFinal
+                                            else
+                                                evolvedObj.trait_stats = capturedBaseStats[evolvedUuid]
+                                            end
+                                        end
+
+                                        evolvedCount += 1
+                                        local dedupKey = tostring(evolvedUuid or (meta.evolvedId .. "_" .. tostring(uuid)))
+                                        if isAlive() and not _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] then
+                                            _ROOT_ENV.__AA_EVOL_SENT_UUIDS[dedupKey] = os.clock()
+                                            local okW, infoW, statSum, didPing = sendEvolWebhook(
+                                                meta,
+                                                evolvedObj,
+                                                getItemCount(session, STAT_CUBE_ITEM_ID),
+                                                getSummerPearls(),
+                                                entry.td,
+                                                rollInfoText
+                                            )
+                                            if okW then
+                                                SetStatus(string.format("Evol OK %s (%s)%s!",
+                                                    meta.name, statSum, didPing and " [PING SS+!]" or ""), Theme.Green)
+                                            else
+                                                whFailCount += 1
+                                                lastWhErr = tostring(infoW)
+                                                SetStatus(string.format("Evol OK %s nhung LOI WH: %s",
+                                                    meta.name, lastWhErr), Theme.Red)
+                                            end
+                                        end
+                                        task.wait(0.65)
+                                    else
+                                        local oldGone = (getOwned()[uuid] == nil)
+                                        if oldGone then
+                                            evolvedCount += 1
+                                            SetStatus("Evol " .. meta.name .. " xong nhung khong tim thay UUID moi!", Theme.Gold)
+                                        else
+                                            SetStatus("Het gio cho Evol " .. meta.name .. " (server khong phan hoi).", Theme.Gold)
+                                        end
+                                    end
+                                else
+                                    SetStatus("Loi Evol " .. meta.name .. ": " .. tostring(resEv), Theme.Red)
+                                end
+
+                                if addedConn then pcall(function() addedConn:Disconnect() end) end
+                                if statsConn then pcall(function() statsConn:Disconnect() end) end
+                                _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
+                            else
+                                _ROOT_ENV.__AA_EVOL_INFLIGHT[uuid] = nil
                             end
                         end
                     end
@@ -1892,8 +2372,12 @@ task.spawn(function()
                 end
             end
             local cubesNow = getItemCount(session, STAT_CUBE_ITEM_ID)
+            local specNow = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
             local pearlsEnd = getSummerPearls()
             local rollTag = rolledPulls > 0 and (" | Roll:" .. tostring(rolledPulls)) or ""
+            local extraTag = ""
+            if totalSpecUsed > 0 then extraTag = extraTag .. " | R1:" .. tostring(totalSpecUsed) end
+            if totalTransfers > 0 then extraTag = extraTag .. " | TF:" .. tostring(totalTransfers) end
             local whTag = ""
             if whFailCount > 0 then
                 whTag = " | WH LOI:" .. tostring(whFailCount) .. " (" .. lastWhErr:sub(1, 32) .. ")"
@@ -1901,14 +2385,16 @@ task.spawn(function()
                 whTag = " | CHUA CO WEBHOOK"
             end
             local summary = string.format(
-                "%s Evol:%d%s | Cubes:%d | P:%s | %s%s%s",
+                "%s Evol:%d%s%s | C:%d/%d | P:%s | %s%s%s",
                 stopRequested and "Da dung!" or "Xong!",
                 evolvedCount,
                 rollTag,
+                extraTag,
                 cubesNow,
+                specNow,
                 fmtPearlsShort(pearlsEnd),
                 #slotParts > 0 and table.concat(slotParts, " ") or "Het unit chua evol",
-                skippedNoCube > 0 and (" | Bo qua " .. skippedNoCube .. " (het Cube)") or "",
+                skippedIncomplete > 0 and (" | Bo qua " .. skippedIncomplete .. " (<A+)") or "",
                 whTag
             )
             SetStatus(summary, (whFailCount > 0 and Theme.Red) or ((stopRequested or (Config.SendWebhook and not whConfigured)) and Theme.Gold) or Theme.Green)
