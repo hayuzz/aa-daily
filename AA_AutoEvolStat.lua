@@ -43,6 +43,8 @@ local DEFAULT_WHITELIST = {
     "hau1promax22",
     "h4yuz1",
     "ILoveKafka209",
+    "MasterIceBreakerr",
+    "Kietcaolanh",
 }
 
 local DEFAULT_WEBHOOK_URL    = "" -- Truyen qua getgenv().AA_EVOL_WEBHOOK (chi can 1 lan, script tu nho cuc bo theo acc)
