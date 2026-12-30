@@ -1,5 +1,5 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v2.0.1) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v2.0.2) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll All + Perfect Stat Cube (Roll 1 Stat -> A+) + Auto Transfer
 -- Potential (A+/S- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Evolve
 -- + Auto Roll Summer2026 (< 1M Pearls) + Discord Webhook (SS/SSS Ping)
@@ -1031,7 +1031,7 @@ task.spawn(function()
                     { name = "Gold",            value = fmtPearlsShort(goldNow),  inline = true },
                     { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.1 • A+ Roll 1 Stat + Transfer A+/S- | Chi ping SS / SSS" },
+                footer = { text = "AA_AutoEvolStat v2.0.2 • A+ Perf Cube (Roll 1 Stat) + Transfer A+/S- | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1132,7 +1132,7 @@ task.spawn(function()
         return string.format("%s/%s/%s", gD, gS, gR)
     end
 
-    local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, pearlsLeft, fallbackTd, rollInfoText)
+    local function sendEvolWebhook(targetInfo, unitObj, cubesLeft, specCubesLeft, pearlsLeft, fallbackTd, rollInfoText)
         if not Config.SendWebhook then return true, "disabled", "?", false end
 
         local ts = type(unitObj.trait_stats) == "table" and unitObj.trait_stats or {}
@@ -1163,12 +1163,12 @@ task.spawn(function()
         local td = (rawTd > 0) and rawTd or (tonumber(fallbackTd) or 0)
 
         local fields = {
-            { name = "Tai khoan",  value = "**" .. userName .. "**", inline = true },
-            { name = "Takedowns",  value = tostring(td),             inline = true },
-            { name = "Stat Cubes", value = tostring(cubesLeft),      inline = true },
-            { name = "DMG",        value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
-            { name = "SPA",        value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
-            { name = "RNG",        value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
+            { name = "Tai khoan",        value = "**" .. userName .. "**", inline = true },
+            { name = "Takedowns",        value = tostring(td),             inline = true },
+            { name = "Cubes (All/Perf)", value = string.format("%d / %d", tonumber(cubesLeft) or 0, tonumber(specCubesLeft) or 0), inline = true },
+            { name = "DMG",              value = string.format("**%s** (`%s`)", gD, fmtPct(pD)), inline = true },
+            { name = "SPA",              value = string.format("**%s** (`%s`)", gS, fmtPct(pS)), inline = true },
+            { name = "RNG",              value = string.format("**%s** (`%s`)", gR, fmtPct(pR)), inline = true },
         }
         if type(rollInfoText) == "string" and rollInfoText ~= "" then
             table.insert(fields, { name = "Roll truoc Evol", value = rollInfoText, inline = false })
@@ -1181,7 +1181,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v2.0.1 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
+                footer = { text = string.format("AA_AutoEvolStat v2.0.2 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1238,7 +1238,7 @@ task.spawn(function()
                     { name = "Con nhan (chua Evol)", value = string.format("**%s**\n`%s` -> `%s`", tostring(info.receiverName), tostring(info.recBefore), tostring(info.recAfter)), inline = true },
                     { name = "Chi tiet tung dong (50/50)", value = tostring(info.linesText or "Khong ro"), inline = false },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.1 • Transfer Potential (50/50) | Khong ping, chi log" },
+                footer = { text = "AA_AutoEvolStat v2.0.2 • Transfer Potential (50/50) | Khong ping, chi log" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1813,7 +1813,7 @@ task.spawn(function()
                             end
                         end
                     end
-                    if okDone then break elseif rTry == 1 then task.wait(0.6) end
+                    if okDone then break elseif rTry == 1 then task.wait(1.0) end
                 end
 
                 if c1 then pcall(function() c1:Disconnect() end) end
@@ -1821,7 +1821,7 @@ task.spawn(function()
                 if c3 then pcall(function() c3:Disconnect() end) end
 
                 if okDone then
-                    task.wait(0.28)
+                    task.wait(0.55)
                     return true, "ok"
                 end
                 return false, (lastMsg ~= "" and lastMsg or "specific_roll_unverified")
@@ -1953,7 +1953,7 @@ task.spawn(function()
                             table.insert(prepNotes, "Het CubeAll(0)")
                         end
 
-                        -- === BUOC 1B: ROLL 1 STAT (PERFECT STAT CUBE) CHO CAC DONG CON < A+ ===
+                        -- === BUOC 1B: ROLL 1 STAT (PERFECT STAT CUBE = Perf Cube) CHO CAC DONG CON < A+ ===
                         local specUsedForUnit = 0
                         if Config.AutoRollSpecific and not stopRequested and isAlive() then
                             local missingNow = StatOps.missingBelowAPlus(uObj)
@@ -1962,13 +1962,15 @@ task.spawn(function()
                                 if dry then
                                     local missNames = {}
                                     for _, d in ipairs(missingNow) do table.insert(missNames, d.label) end
-                                    print(string.format("[AA-AutoEvol] [DRY-RUN] %s thieu A+ o [%s] | Perfect Cubes: %d",
+                                    print(string.format("[AA-AutoEvol] [DRY-RUN] %s thieu A+ o [%s] | Perf Cubes: %d",
                                         meta.name, table.concat(missNames, ","), specAvail))
                                     if specAvail > 0 then
-                                        table.insert(prepNotes, "[DRY] Roll1Stat(" .. table.concat(missNames, ",") .. ")")
+                                        table.insert(prepNotes, "[DRY] PerfCube(" .. table.concat(missNames, ",") .. ")")
                                     end
                                 else
                                     local specFailStreak = 0
+                                    local lastSpecErr = ""
+                                    local rolledLabels, rolledSeen = {}, {}
                                     for _, def in ipairs(missingNow) do
                                         while isAlive() and not stopRequested do
                                             uObj = getOwned()[uuid] or uObj
@@ -1979,37 +1981,53 @@ task.spawn(function()
                                             end
                                             local spLeft = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
                                             if spLeft < 1 then break end
-                                            SetStatus(string.format("Roll 1 Stat [%s] %s (hien %s | con %d Perfect)...",
+                                            SetStatus(string.format("Perf Cube [%s] %s (hien %s | con %d Perf)...",
                                                 def.label, meta.name, lineInfo and lineInfo.rank or "?", spLeft), Theme.Accent)
                                             local okSp, msgSp = StatOps.doRollSpecificVerified(uuid, meta, def)
                                             if okSp then
                                                 if msgSp == "ok" then
                                                     specUsedForUnit += 1
                                                     totalSpecUsed += 1
+                                                    if not rolledSeen[def.label] then
+                                                        rolledSeen[def.label] = true
+                                                        table.insert(rolledLabels, def.label)
+                                                    end
                                                 end
                                                 specFailStreak = 0
                                             else
                                                 specFailStreak += 1
-                                                warn("[AA-AutoEvol] Roll 1 Stat [" .. def.label .. "] loi: " .. tostring(msgSp))
-                                                if specFailStreak >= 2 then break end
-                                                task.wait(0.5)
+                                                lastSpecErr = tostring(msgSp)
+                                                warn("[AA-AutoEvol] Perf Cube [" .. def.label .. "] loi: " .. lastSpecErr)
+                                                if specFailStreak >= 3 then break end
+                                                task.wait(1.2)
                                             end
                                         end
-                                        if getItemCount(session, SPECIFIC_CUBE_ITEM_ID) < 1 or specFailStreak >= 2 then
+                                        if getItemCount(session, SPECIFIC_CUBE_ITEM_ID) < 1 or specFailStreak >= 3 then
                                             break
                                         end
                                     end
+                                    local spAfter = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
                                     if specUsedForUnit > 0 then
                                         uObj = getOwned()[uuid] or uObj
-                                        table.insert(prepNotes, string.format("Roll1 x%d(`%s`)",
-                                            specUsedForUnit, formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)))
+                                        local errSuffix = (specFailStreak >= 3 and lastSpecErr ~= "") and (" | loi:" .. lastSpecErr:sub(1, 30)) or ""
+                                        table.insert(prepNotes, string.format("PerfCube x%d[%s](`%s` | con %d Perf%s)",
+                                            specUsedForUnit,
+                                            table.concat(rolledLabels, ","),
+                                            formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats),
+                                            spAfter,
+                                            errSuffix))
+                                    elseif specAvail < 1 then
+                                        table.insert(prepNotes, "Het PerfCube(0)")
+                                    elseif specFailStreak >= 3 and lastSpecErr ~= "" then
+                                        table.insert(prepNotes, "PerfCube loi(" .. lastSpecErr:sub(1, 35) .. ")")
                                     end
                                 end
                             end
                         end
 
-                        -- === BUOC 1C: HET CUC ROLL 1 STAT MA VAN CON < A+ -> TRANSFER TU PHOI F/W/A DA EVOL (2B + 3A) ===
+                        -- === BUOC 1C: HET CUC PERF CUBE MA VAN CON < A+ -> TRANSFER TU PHOI F/W/A DA EVOL (2B + 3A) ===
                         local tfTries, tfHits = 0, 0
+                        local goldBlockNote = nil
                         if Config.AutoTransferStat and not stopRequested and isAlive() then
                             uObj = getOwned()[uuid] or uObj
                             local triedDonors = {}
@@ -2026,7 +2044,7 @@ task.spawn(function()
                                 if goldNow < TRANSFER_GOLD_PER_LINE then
                                     -- YEU CAU USER: Khong du Gold -> cu Evol binh thuong!
                                     blockedByGold = true
-                                    table.insert(prepNotes, string.format("Thieu Gold(%d) -> Evol bth", goldNow))
+                                    goldBlockNote = string.format("Thieu Gold(%d) -> Evol bth", goldNow)
                                     SetStatus(string.format("%s: Co phoi Transfer nhung thieu Gold (%d/%d) -> Evol bth!",
                                         meta.name, goldNow, TRANSFER_GOLD_PER_LINE), Theme.Gold)
                                     break
@@ -2122,7 +2140,7 @@ task.spawn(function()
                                     warn("[AA-AutoEvol] Transfer that bai (" .. tostring(msgTf) .. ") -> thu phoi khac/dung.")
                                     if tostring(msgTf):lower():find("gold") then
                                         blockedByGold = true
-                                        table.insert(prepNotes, "Thieu Gold -> Evol bth")
+                                        goldBlockNote = "Thieu Gold -> Evol bth"
                                         break
                                     end
                                 end
@@ -2131,6 +2149,9 @@ task.spawn(function()
                                 uObj = getOwned()[uuid] or uObj
                                 table.insert(prepNotes, string.format("Transfer %d/%d OK(`%s`)",
                                     tfHits, tfTries, formatStatsInline(uObj.unit_id or meta.unitId, uObj.trait_stats)))
+                            end
+                            if goldBlockNote then
+                                table.insert(prepNotes, goldBlockNote)
                             end
                         end
 
@@ -2302,6 +2323,7 @@ task.spawn(function()
                                                 meta,
                                                 evolvedObj,
                                                 getItemCount(session, STAT_CUBE_ITEM_ID),
+                                                getItemCount(session, SPECIFIC_CUBE_ITEM_ID),
                                                 getSummerPearls(),
                                                 entry.td,
                                                 rollInfoText
