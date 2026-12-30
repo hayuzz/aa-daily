@@ -1,5 +1,5 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v2.0.2) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v2.0.3) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll All + Perfect Stat Cube (Roll 1 Stat -> A+) + Auto Transfer
 -- Potential (A+/S- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Evolve
 -- + Auto Roll Summer2026 (< 1M Pearls) + Discord Webhook (SS/SSS Ping)
@@ -97,6 +97,7 @@ local STAT_CUBE_ITEM_ID     = "reroll_stat_all"
 local SPECIFIC_CUBE_ITEM_ID = "reroll_stat_specific"
 local TRANSFER_GOLD_PER_LINE = 5000
 
+local PERF_ROLL_STOP_ORD  = 7  -- A- (dong >= A- KHONG dung Perf Cube -> chi Transfer len A+!)
 local TARGET_STAT_MIN_ORD = 9  -- A+ (tat ca 3 dong phai >= A+ moi Evol)
 local PROTECTED_MIN_ORD   = 11 -- S tro len (S=11, S+=12, SS=13, SSS=14) -> GIU TUYET DOI!
 
@@ -653,7 +654,7 @@ task.spawn(function()
     AddToggleRow(3,  "Tam tat Auto Joiner Nousigi", function() return Config.PauseNousigiJoiners end, function(v) Config.PauseNousigiJoiners = v end)
     AddToggleRow(4,  "Tu mua do Evol (5k Pearls)", function() return Config.AutoBuyItem end, function(v) Config.AutoBuyItem = v end)
     AddToggleRow(5,  "Roll All 1 lan (khi 3 dong < A+)", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
-    AddToggleRow(6,  "Roll 1 Stat (len A+, giu >= S)", function() return Config.AutoRollSpecific end, function(v) Config.AutoRollSpecific = v end)
+    AddToggleRow(6,  "Perf Cube (< A- -> A-, giu >= A-)", function() return Config.AutoRollSpecific end, function(v) Config.AutoRollSpecific = v end)
     AddToggleRow(7,  "Transfer A+/S- tu F/W/A da Evol", function() return Config.AutoTransferStat end, function(v) Config.AutoTransferStat = v end)
     AddToggleRow(8,  "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
     AddToggleRow(9,  "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
@@ -1031,7 +1032,7 @@ task.spawn(function()
                     { name = "Gold",            value = fmtPearlsShort(goldNow),  inline = true },
                     { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.2 • A+ Perf Cube (Roll 1 Stat) + Transfer A+/S- | Chi ping SS / SSS" },
+                footer = { text = "AA_AutoEvolStat v2.0.3 • Perf Cube (< A-) + Transfer A+/S- | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1181,7 +1182,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v2.0.2 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
+                footer = { text = string.format("AA_AutoEvolStat v2.0.3 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1238,7 +1239,7 @@ task.spawn(function()
                     { name = "Con nhan (chua Evol)", value = string.format("**%s**\n`%s` -> `%s`", tostring(info.receiverName), tostring(info.recBefore), tostring(info.recAfter)), inline = true },
                     { name = "Chi tiet tung dong (50/50)", value = tostring(info.linesText or "Khong ro"), inline = false },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.2 • Transfer Potential (50/50) | Khong ping, chi log" },
+                footer = { text = "AA_AutoEvolStat v2.0.3 • Transfer Potential (50/50) | Khong ping, chi log" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1538,7 +1539,7 @@ task.spawn(function()
                 return res, true
             end
 
-            function StatOps.missingBelowAPlus(u)
+            function StatOps.missingBelowOrd(u, minOrd)
                 local eval, ok = StatOps.evalLines(u)
                 local missing = {}
                 if not ok then
@@ -1547,11 +1548,15 @@ task.spawn(function()
                 end
                 for _, def in ipairs(STAT_KEYS_ORDER) do
                     local info = eval[def.traitKey]
-                    if not info or info.ord < TARGET_STAT_MIN_ORD then
+                    if not info or info.ord < minOrd then
                         table.insert(missing, def)
                     end
                 end
                 return missing
+            end
+
+            function StatOps.missingBelowAPlus(u)
+                return StatOps.missingBelowOrd(u, TARGET_STAT_MIN_ORD)
             end
 
             function StatOps.hasAnyAtLeast(u, minOrd)
@@ -1745,11 +1750,11 @@ task.spawn(function()
                 return false, (lastMsg ~= "" and lastMsg or "server khong doi stat")
             end
 
-            -- Roll 1 Stat (Perfect Stat Cube: reroll_base_stats_specific) co xac minh + bao ve tuyet doi >= A+
+            -- Roll 1 Stat (Perfect Stat Cube: reroll_base_stats_specific) chi roll dong < A- (giu >= A- de Transfer!)
             function StatOps.doRollSpecificVerified(uuid, meta, def)
                 local curU = getOwned()[uuid]
                 local evalNow = select(1, StatOps.evalLines(curU))
-                if evalNow[def.traitKey] and evalNow[def.traitKey].ord >= TARGET_STAT_MIN_ORD then
+                if evalNow[def.traitKey] and evalNow[def.traitKey].ord >= PERF_ROLL_STOP_ORD then
                     return true, "already_ok"
                 end
                 local cubesBefore = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
@@ -1953,16 +1958,16 @@ task.spawn(function()
                             table.insert(prepNotes, "Het CubeAll(0)")
                         end
 
-                        -- === BUOC 1B: ROLL 1 STAT (PERFECT STAT CUBE = Perf Cube) CHO CAC DONG CON < A+ ===
+                        -- === BUOC 1B: ROLL 1 STAT (PERF CUBE) CHI CHO DONG < A- (TU A- TRO LEN BO QUA DE TRANSFER!) ===
                         local specUsedForUnit = 0
                         if Config.AutoRollSpecific and not stopRequested and isAlive() then
-                            local missingNow = StatOps.missingBelowAPlus(uObj)
-                            if #missingNow > 0 then
+                            local needPerf = StatOps.missingBelowOrd(uObj, PERF_ROLL_STOP_ORD)
+                            if #needPerf > 0 then
                                 local specAvail = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
                                 if dry then
                                     local missNames = {}
-                                    for _, d in ipairs(missingNow) do table.insert(missNames, d.label) end
-                                    print(string.format("[AA-AutoEvol] [DRY-RUN] %s thieu A+ o [%s] | Perf Cubes: %d",
+                                    for _, d in ipairs(needPerf) do table.insert(missNames, d.label) end
+                                    print(string.format("[AA-AutoEvol] [DRY-RUN] %s co dong < A- o [%s] | Perf Cubes: %d",
                                         meta.name, table.concat(missNames, ","), specAvail))
                                     if specAvail > 0 then
                                         table.insert(prepNotes, "[DRY] PerfCube(" .. table.concat(missNames, ",") .. ")")
@@ -1971,13 +1976,13 @@ task.spawn(function()
                                     local specFailStreak = 0
                                     local lastSpecErr = ""
                                     local rolledLabels, rolledSeen = {}, {}
-                                    for _, def in ipairs(missingNow) do
+                                    for _, def in ipairs(needPerf) do
                                         while isAlive() and not stopRequested do
                                             uObj = getOwned()[uuid] or uObj
                                             local curEval = select(1, StatOps.evalLines(uObj))
                                             local lineInfo = curEval[def.traitKey]
-                                            if lineInfo and lineInfo.ord >= TARGET_STAT_MIN_ORD then
-                                                break -- Da len >= A+ (A+/S-/S/S+/SS/SSS) -> DUNG NGAY!
+                                            if lineInfo and lineInfo.ord >= PERF_ROLL_STOP_ORD then
+                                                break -- Da len >= A- (A-/A/A+/S-/S/S+/SS/SSS) -> DUNG PERF CUBE, DE TRANSFER!
                                             end
                                             local spLeft = getItemCount(session, SPECIFIC_CUBE_ITEM_ID)
                                             if spLeft < 1 then break end
