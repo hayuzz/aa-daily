@@ -1,5 +1,5 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v2.1.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- AA_AutoEvolStat.lua (v2.1.1) — Anime Adventures Auto Farm 7500 Takedowns
 -- & Auto Roll All + Perf Cube (< A- -> A-) + Auto Transfer Potential (A+/S-
 -- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Auto Roll MistyVillage
 -- (xa het Dawn Coin lay Gold khi thieu Gold Transfer, bat Auto-Sell an toan
@@ -1061,7 +1061,7 @@ task.spawn(function()
                     { name = "Dawn Coins",      value = tostring(dawnNow),        inline = true },
                     { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v2.1.0 • Perf Cube (< A-) + Transfer + Misty Gold | Chi ping SS / SSS" },
+                footer = { text = "AA_AutoEvolStat v2.1.1 • Perf Cube (< A-) + Transfer + Misty Gold | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1211,7 +1211,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v2.1.0 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
+                footer = { text = string.format("AA_AutoEvolStat v2.1.1 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1268,7 +1268,7 @@ task.spawn(function()
                     { name = "Con nhan (chua Evol)", value = string.format("**%s**\n`%s` -> `%s`", tostring(info.receiverName), tostring(info.recBefore), tostring(info.recAfter)), inline = true },
                     { name = "Chi tiet tung dong (50/50)", value = tostring(info.linesText or "Khong ro"), inline = false },
                 },
-                footer = { text = "AA_AutoEvolStat v2.1.0 • Transfer Potential (50/50) | Khong ping, chi log" },
+                footer = { text = "AA_AutoEvolStat v2.1.1 • Transfer Potential (50/50) | Khong ping, chi log" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1533,7 +1533,7 @@ task.spawn(function()
             --   + Chi goi toggle_setting khi gia tri hien tai KHAC want (Nousigi bat san roi thi KHONG cham!)
             --   + Xac minh sau cung: tuyet doi KHONG bat autosell Shiny Legendary / Mythic / Secret!
             function StatOps.ensureMistyAutoSell(isDry)
-                local settingsFolder = LocalPlayer:FindFirstChild("_settings") or LocalPlayer:WaitForChild("_settings", 3)
+                local settingsFolder = lp:FindFirstChild("_settings") or lp:WaitForChild("_settings", 3)
                 if not settingsFolder then
                     return false, "khong tim thay _settings"
                 end
@@ -2732,6 +2732,7 @@ task.spawn(function()
         end, debug.traceback)
 
         if not okExec then
+            warn("[AA-AutoEvol] Loi: " .. tostring(errExec))
             SetStatus("Loi: " .. tostring(errExec), Theme.Red)
         end
 
