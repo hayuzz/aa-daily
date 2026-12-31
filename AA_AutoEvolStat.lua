@@ -1,9 +1,10 @@
 -- ============================================================================
--- AA_AutoEvolStat.lua (v2.0.3) — Anime Adventures Auto Farm 7500 Takedowns
--- & Auto Roll All + Perfect Stat Cube (Roll 1 Stat -> A+) + Auto Transfer
--- Potential (A+/S- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Evolve
--- + Auto Roll Summer2026 (< 1M Pearls) + Discord Webhook (SS/SSS Ping)
--- + Re-Equip (Slots 4, 5, 6) + Compact Nousigi-Style Companion UI
+-- AA_AutoEvolStat.lua (v2.1.0) — Anime Adventures Auto Farm 7500 Takedowns
+-- & Auto Roll All + Perf Cube (< A- -> A-) + Auto Transfer Potential (A+/S-
+-- tu F/W/A da Evol, bao ve tuyet doi S/S+/SS/SSS) + Auto Roll MistyVillage
+-- (xa het Dawn Coin lay Gold khi thieu Gold Transfer, bat Auto-Sell an toan
+-- giu Shiny Legend + Mythic + Secret) + Evolve + Auto Roll Summer2026 (< 1M)
+-- + Discord Webhook (SS/SSS Ping) + Re-Equip (Slots 4, 5, 6)
 --
 -- Chuc nang chinh (chi pham vi 3 unit F=Fishi, W=Water Goddess, A=Armored Crusader):
 --   1. Whitelist theo ten tai khoan (khong nam trong list -> thoat ngay, 0 RAM, 0 UI).
@@ -13,16 +14,18 @@
 --      - [1A + 4A] Neu ca 3 dong stat hien tai deu < A+ va con Stat Cube (reroll_stat_all)
 --        -> Roll All 1 lan (co xac minh doi stat/tru Cube). Neu da co >= 1 dong A+ hoac >= S
 --        thi KHONG Roll All (giu nguyen stat tot). Het Stat Cube -> bo qua Roll All sang buoc sau.
---      - Neu van con dong < A+ -> dung cuc Roll 1 Stat (Perfect Stat Cube = reroll_stat_specific)
---        roll tung dong < A+ cho toi khi len >= A+ (KHONG bao gio roll de dong >= A+ / >= S).
---      - Neu het Perfect Stat Cube ma van con dong < A+ -> tim phoi trong 3 con F/W/A DA EVOL (2B)
---        co dong A+ hoac S- khop dong dang thieu (uu tien S- truoc A+ - 3A) de Transfer Potential
---        (unit_fuse_stats, 5,000 Gold/dong, 50/50).
+--      - Neu co dong < A- -> dung Perf Cube (reroll_stat_specific) roll len >= A- (tu A- tro len
+--        KHONG dung Perf Cube, de buoc Transfer nang len A+/S-).
+--      - Neu van con dong < A+ -> tim phoi trong 3 con F/W/A DA EVOL (2B) co dong A+ hoac S-
+--        khop dong dang thieu (uu tien S- truoc A+ - 3A) de Transfer Potential (5,000 Gold/dong).
+--      - NEU HET GOLD KHI TRANSFER: tu bat Auto-Sell (Rare, Epic, Legend, Shiny Rare, Shiny Epic,
+--        Traits — chi bat muc chua bat; khoa tat tuyet doi Shiny Legend, Mythic, Secret) -> xa het
+--        Dawn Coin tai banner MistyVillage lay Gold -> quay lai Transfer tiep! Neu het ca Dawn Coin
+--        ma van < 5,000 Gold -> cu Evol binh thuong!
 --      - KHIEN BAO VE TUYET DOI: Khong bao gio dung / hien te bat ky unit nao ngoai F/W/A da evol,
 --        khong dung unit co bat ky 1 dong nao tu S tro len (S, S+, SS, SSS), khong dung Locked,
 --        Shiny, co Trait Mythic/Secret, hoac dang trang bi.
 --      - Neu ca 3 dong deu >= A+ -> mua do Evol (5,000 Pearls neu thieu) -> Evol -> gui Webhook.
---      - Neu con phoi Transfer nhung KHONG DU GOLD (< 5,000 Gold) -> cu Evol binh thuong!
 --      - Neu het ca Perfect Stat Cube lan phoi Transfer ma van con dong < A+ -> BO QUA EVOL.
 --   5. Thieu F/W/A chua evol va Pearls >= 1,000,000 -> roll Summer2026 xuong < 1M Pearls.
 --   6. Auto Equip lai dung 3 slot cuoi (Slot 4, 5, 6 — giu nguyen Slot 1, 2, 3).
@@ -55,7 +58,29 @@ local MIN_TAKEDOWNS        = 7500
 local SUMMER_BANNER_ID     = "Summer2026"
 local SUMMER_COST_ONE      = 150
 local SUMMER_COST_TEN      = 1500
+local MISTY_BANNER_ID      = "MistyVillage"
+local DAWN_COIN_ITEM_ID    = "swordsmith_dawn_coin"
+local MISTY_COST_ONE       = 50
+local MISTY_COST_TEN       = 500
 local DEFAULT_MIN_PEARLS   = 1000000 -- Roll Summer2026 xuong duoi muc nay (< 1M Pearls)
+
+-- Ke hoach Auto-Sell khi xa Dawn Coin lay Gold:
+--   - Chi goi toggle_setting neu trang thai hien tai KHAC want (Nousigi bat roi thi khoi dong!)
+--   - Khoa tat tuyet doi Shiny Legendary, Mythic, Shiny Mythic, Secret, Shiny Secret!
+local MISTY_AUTOSELL_PLAN = {
+    { key = "autosell_rare",            want = true,  protect = false },
+    { key = "autosell_epic",            want = true,  protect = false },
+    { key = "autosell_legendary",       want = true,  protect = false },
+    { key = "autosell_rare_shiny",      want = true,  protect = false },
+    { key = "autosell_epic_shiny",      want = true,  protect = false },
+    { key = "autosell_traits",          want = true,  protect = false },
+    { key = "quick_summon",             want = true,  protect = false },
+    { key = "autosell_legendary_shiny", want = false, protect = true  },
+    { key = "autosell_mythic",          want = false, protect = true  },
+    { key = "autosell_mythic_shiny",    want = false, protect = true  },
+    { key = "autosell_secret",          want = false, protect = true  },
+    { key = "autosell_secret_shiny",    want = false, protect = true  },
+}
 local DEFAULT_ROLL_DELAY   = 0.65    -- Giay nghi giua moi luot summon 10x
 local SKIP_LOCKED_UNITS    = true    -- Khong dung vao unit da khoa PIN / auto-lock Unique
 local DRY_RUN              = false   -- Dat true (hoac getgenv().AA_EVOL_DRY_RUN = true) de test khong ton tai nguyen
@@ -256,6 +281,7 @@ task.spawn(function()
         AutoRollBeforeEvol  = true,
         AutoRollSpecific    = true,
         AutoTransferStat    = true,
+        AutoRollMistyForGold = true,
         AutoRollSummer      = true,
         AutoEquipSlots      = true,
         SendWebhook         = true,
@@ -404,7 +430,7 @@ task.spawn(function()
     end
 
     local Main = Instance.new("Frame")
-    Main.Size = UDim2.fromOffset(290, 480)
+    Main.Size = UDim2.fromOffset(290, 516)
     Main.Position = UDim2.new(0, 318, 0, 72)
     Main.BackgroundColor3 = Theme.Bg
     Main.BorderSizePixel = 0
@@ -656,9 +682,10 @@ task.spawn(function()
     AddToggleRow(5,  "Roll All 1 lan (khi 3 dong < A+)", function() return Config.AutoRollBeforeEvol end, function(v) Config.AutoRollBeforeEvol = v end)
     AddToggleRow(6,  "Perf Cube (< A- -> A-, giu >= A-)", function() return Config.AutoRollSpecific end, function(v) Config.AutoRollSpecific = v end)
     AddToggleRow(7,  "Transfer A+/S- tu F/W/A da Evol", function() return Config.AutoTransferStat end, function(v) Config.AutoTransferStat = v end)
-    AddToggleRow(8,  "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
-    AddToggleRow(9,  "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
-    AddToggleRow(10, "Gui Discord Webhook (SS/SSS ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
+    AddToggleRow(8,  "Het Gold -> Roll Misty (Dawn Coin)", function() return Config.AutoRollMistyForGold end, function(v) Config.AutoRollMistyForGold = v end)
+    AddToggleRow(9,  "Tu roll Summer (< 1M Pearls)", function() return Config.AutoRollSummer end, function(v) Config.AutoRollSummer = v end)
+    AddToggleRow(10, "Auto Equip Slot 4-6 chua Evol", function() return Config.AutoEquipSlots end, function(v) Config.AutoEquipSlots = v end)
+    AddToggleRow(11, "Gui Discord Webhook (SS/SSS ping)", function() return Config.SendWebhook end, function(v) Config.SendWebhook = v end)
 
     local RunBtn = Instance.new("TextButton")
     RunBtn.Size = UDim2.new(1, 0, 0, 28)
@@ -668,7 +695,7 @@ task.spawn(function()
     RunBtn.TextColor3 = Color3.new(1, 1, 1)
     RunBtn.Text = ">  Kiem tra & Chay ngay"
     RunBtn.AutoButtonColor = false
-    RunBtn.LayoutOrder = 11
+    RunBtn.LayoutOrder = 12
     RunBtn.Parent = Body
     corner(RunBtn, 6)
 
@@ -680,7 +707,7 @@ task.spawn(function()
     TestWhBtn.TextColor3 = Theme.Gold
     TestWhBtn.Text = "Test Webhook Ping"
     TestWhBtn.AutoButtonColor = false
-    TestWhBtn.LayoutOrder = 12
+    TestWhBtn.LayoutOrder = 13
     TestWhBtn.Parent = Body
     corner(TestWhBtn, 6)
     stroke(TestWhBtn, Theme.Gold)
@@ -1006,6 +1033,7 @@ task.spawn(function()
         local sNow = select(1, findSessionAndCollection())
         local cubesNow = sNow and getItemCount(sNow, STAT_CUBE_ITEM_ID) or 0
         local specCubesNow = sNow and getItemCount(sNow, SPECIFIC_CUBE_ITEM_ID) or 0
+        local dawnNow = sNow and getItemCount(sNow, DAWN_COIN_ITEM_ID) or 0
         local minKeep = getMinPearlsToKeep()
 
         if pingId == "" then
@@ -1030,9 +1058,10 @@ task.spawn(function()
                     { name = "Stat Cubes (All)",value = tostring(cubesNow),       inline = true },
                     { name = "Perfect Cubes",   value = tostring(specCubesNow),   inline = true },
                     { name = "Gold",            value = fmtPearlsShort(goldNow),  inline = true },
+                    { name = "Dawn Coins",      value = tostring(dawnNow),        inline = true },
                     { name = "Summer Pearls",   value = string.format("%s (%d)", fmtPearlsShort(pearlsNow), pearlsNow), inline = true },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.3 • Perf Cube (< A-) + Transfer A+/S- | Chi ping SS / SSS" },
+                footer = { text = "AA_AutoEvolStat v2.1.0 • Perf Cube (< A-) + Transfer + Misty Gold | Chi ping SS / SSS" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1182,7 +1211,7 @@ task.spawn(function()
                 title = (isHigh and "🔥 " or "✅ ") .. targetInfo.evolvedName .. shinyTag .. titleTag,
                 color = color,
                 fields = fields,
-                footer = { text = string.format("AA_AutoEvolStat v2.0.3 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
+                footer = { text = string.format("AA_AutoEvolStat v2.1.0 • Pearls: %s | Gold: %s", fmtPearlsShort(pearlsLeft), fmtPearlsShort(getGoldAmount())) },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1239,7 +1268,7 @@ task.spawn(function()
                     { name = "Con nhan (chua Evol)", value = string.format("**%s**\n`%s` -> `%s`", tostring(info.receiverName), tostring(info.recBefore), tostring(info.recAfter)), inline = true },
                     { name = "Chi tiet tung dong (50/50)", value = tostring(info.linesText or "Khong ro"), inline = false },
                 },
-                footer = { text = "AA_AutoEvolStat v2.0.3 • Transfer Potential (50/50) | Khong ping, chi log" },
+                footer = { text = "AA_AutoEvolStat v2.1.0 • Transfer Potential (50/50) | Khong ping, chi log" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }},
         }
@@ -1478,11 +1507,11 @@ task.spawn(function()
             local totalSpecUsed = 0
             local totalTransfers = 0
             local whConfigured = (getWebhookUrl() ~= "")
-            print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes(All): %d | Perfect(1): %d | Gold: %d | Pearls: %d | WH=%s",
+            print(string.format("[AA-AutoEvol] Tim thay %d unit du >= %d td | Cubes(All): %d | Perfect(1): %d | Gold: %d | Dawn: %d | Pearls: %d | WH=%s",
                 #readyQueue, MIN_TAKEDOWNS,
                 getItemCount(session, STAT_CUBE_ITEM_ID),
                 getItemCount(session, SPECIFIC_CUBE_ITEM_ID),
-                getGoldAmount(), getSummerPearls(),
+                getGoldAmount(), getItemCount(session, DAWN_COIN_ITEM_ID), getSummerPearls(),
                 whConfigured and "OK" or "CHUA_CAU_HINH"))
 
             if Config.SendWebhook and not whConfigured and #readyQueue > 0 then
@@ -1490,8 +1519,157 @@ task.spawn(function()
                 task.wait(0.8)
             end
 
-            -- Nhom helper xu ly Stat / Roll 1 Stat / Transfer vao 1 bang de tranh cham gioi han 200 local Luau
-            local StatOps = {}
+            -- Nhom helper xu ly Stat / Roll 1 Stat / Transfer / Misty Gold vao 1 bang de tranh cham gioi han 200 local Luau
+            local StatOps = {
+                mistyTried = false,
+                mistyPulls = 0,
+            }
+
+            function StatOps.getDawnCoins()
+                return getItemCount(session, DAWN_COIN_ITEM_ID)
+            end
+
+            -- Bat Auto-Sell an toan truoc khi xa Dawn Coin (MistyVillage):
+            --   + Chi goi toggle_setting khi gia tri hien tai KHAC want (Nousigi bat san roi thi KHONG cham!)
+            --   + Xac minh sau cung: tuyet doi KHONG bat autosell Shiny Legendary / Mythic / Secret!
+            function StatOps.ensureMistyAutoSell(isDry)
+                local settingsFolder = LocalPlayer:FindFirstChild("_settings") or LocalPlayer:WaitForChild("_settings", 3)
+                if not settingsFolder then
+                    return false, "khong tim thay _settings"
+                end
+
+                local changed = 0
+                for _, item in ipairs(MISTY_AUTOSELL_PLAN) do
+                    if not isAlive() or stopRequested then
+                        return false, "da dung"
+                    end
+                    local obj = settingsFolder:FindFirstChild(item.key)
+                    if obj and obj:IsA("BoolValue") then
+                        if obj.Value ~= item.want then
+                            if isDry then
+                                print(string.format("[AA-AutoEvol] [DRY-RUN] AutoSell %s: %s -> %s",
+                                    item.key, tostring(obj.Value), tostring(item.want)))
+                                changed += 1
+                            else
+                                for trySet = 1, 2 do
+                                    local okS = select(1, invokeRemote("toggle_setting", item.key, item.want))
+                                    local dead = os.clock() + 1.5
+                                    while isAlive() and not stopRequested and os.clock() < dead do
+                                        if obj.Value == item.want then break end
+                                        task.wait(0.1)
+                                    end
+                                    if okS and obj.Value ~= item.want then
+                                        pcall(function() obj.Value = item.want end)
+                                    end
+                                    if obj.Value == item.want then
+                                        changed += 1
+                                        break
+                                    end
+                                    if trySet == 1 then task.wait(0.35) end
+                                end
+                                task.wait(0.15)
+                            end
+                        end
+                    end
+                end
+
+                -- Khien bao ve sau cung: neu bat ky muc duoc bao ve (Shiny Legend / Mythic / Secret) van la true -> HUY ROLL!
+                if not isDry then
+                    for _, item in ipairs(MISTY_AUTOSELL_PLAN) do
+                        if item.protect then
+                            local obj = settingsFolder:FindFirstChild(item.key)
+                            if obj and obj:IsA("BoolValue") and obj.Value == true then
+                                return false, "bao ve " .. item.key .. " van dang bat"
+                            end
+                        end
+                    end
+                end
+                return true, changed
+            end
+
+            -- Xa het Dawn Coin tai banner MistyVillage de lay Gold khi thieu Gold Transfer
+            function StatOps.rollAllMistyForGold(isDry)
+                if not Config.AutoRollMistyForGold or not IsLobby() then
+                    return 0, 0, ""
+                end
+                local startCoins = StatOps.getDawnCoins()
+                if startCoins < MISTY_COST_ONE then
+                    return 0, 0, string.format("Het DawnCoin(%d)", startCoins)
+                end
+
+                SetStatus(string.format("Het Gold -> Kiem tra Auto-Sell & xa %d Dawn Coin (Misty)...", startCoins), Theme.Gold)
+                local okAS, infoAS = StatOps.ensureMistyAutoSell(isDry)
+                if not okAS then
+                    warn("[AA-AutoEvol] Huy roll Misty vi loi Auto-Sell: " .. tostring(infoAS))
+                    return 0, 0, "Huy Misty(" .. tostring(infoAS):sub(1, 30) .. ")"
+                end
+
+                if isDry then
+                    print(string.format("[AA-AutoEvol] [DRY-RUN] Het Gold -> se xa het %d Dawn Coin tai %s (AutoSell cap nhat: %d muc).",
+                        startCoins, MISTY_BANNER_ID, tonumber(infoAS) or 0))
+                    return 0, 0, string.format("[DRY] MistyRoll(%d Dawn)", startCoins)
+                end
+
+                local goldBefore = getGoldAmount()
+                local pulls = 0
+                local stuckCount = 0
+                local rollDelay = getRollDelaySec()
+                local stopReason = ""
+
+                while isAlive() and not stopRequested and IsLobby() and Config.AutoRollMistyForGold do
+                    if not manualTrigger and not Config.Enabled then break end
+                    local bal = StatOps.getDawnCoins()
+                    if bal < MISTY_COST_ONE then break end
+
+                    local mode = (bal >= MISTY_COST_TEN) and "gems10" or "gems"
+                    local pullCount = (mode == "gems10") and 10 or 1
+                    local okRollM, resRollM = invokeRemote("buy_from_banner", MISTY_BANNER_ID, mode)
+                    if not okRollM then
+                        stuckCount += 1
+                        if stuckCount >= 3 then
+                            stopReason = "loi:" .. tostring(resRollM):sub(1, 24)
+                            SetStatus("Dung roll Misty: " .. tostring(resRollM), Theme.Gold)
+                            break
+                        end
+                    else
+                        local t0 = os.clock()
+                        while isAlive() and not stopRequested and StatOps.getDawnCoins() >= bal and (os.clock() - t0) < 2.5 do
+                            task.wait(0.15)
+                        end
+                        local afterBal = StatOps.getDawnCoins()
+                        if afterBal < bal then
+                            pulls += pullCount
+                            StatOps.mistyPulls += pullCount
+                            stuckCount = 0
+                            SetStatus(string.format("Roll Misty lay Gold: +%d | Con %d Dawn | Gold: %s",
+                                pulls, afterBal, fmtPearlsShort(getGoldAmount())), Theme.Gold)
+                        else
+                            stuckCount += 1
+                            if stuckCount >= 3 then
+                                stopReason = "tui day/cooldown"
+                                SetStatus("Dung roll Misty: Dawn Coin khong giam (tui day/cooldown).", Theme.Gold)
+                                break
+                            end
+                        end
+                    end
+
+                    local wEnd = os.clock() + rollDelay
+                    while isAlive() and not stopRequested and os.clock() < wEnd do
+                        task.wait(0.1)
+                    end
+                end
+
+                if pulls > 0 then
+                    task.wait(0.6) -- Cho Gold cap nhat sau luot summon cuoi
+                end
+                local goldGain = math.max(0, getGoldAmount() - goldBefore)
+                local coinsLeft = StatOps.getDawnCoins()
+                local note = string.format("MistyRoll x%d(+%s Gold | con %d Dawn%s)",
+                    pulls, fmtPearlsShort(goldGain), coinsLeft,
+                    stopReason ~= "" and (" | " .. stopReason) or "")
+                print("[AA-AutoEvol] " .. note)
+                return pulls, goldGain, note
+            end
 
             function StatOps.hasValid(u)
                 if type(u) ~= "table" or type(u.trait_stats) ~= "table" then return false end
@@ -2046,8 +2224,24 @@ task.spawn(function()
                                 if not donor then break end -- Het phoi F/W/A hop le!
 
                                 local goldNow = getGoldAmount()
+                                local needGoldForDonor = math.max(1, #donor.matched) * TRANSFER_GOLD_PER_LINE
+                                if goldNow < needGoldForDonor and Config.AutoRollMistyForGold and not StatOps.mistyTried then
+                                    local dawnNow = StatOps.getDawnCoins()
+                                    if dawnNow >= MISTY_COST_ONE then
+                                        StatOps.mistyTried = true
+                                        local _, _, mNote = StatOps.rollAllMistyForGold(dry)
+                                        if mNote and mNote ~= "" then
+                                            table.insert(prepNotes, mNote)
+                                        end
+                                        goldNow = getGoldAmount()
+                                    elseif goldNow < TRANSFER_GOLD_PER_LINE then
+                                        StatOps.mistyTried = true
+                                        table.insert(prepNotes, string.format("Het DawnCoin(%d)", dawnNow))
+                                    end
+                                end
+
                                 if goldNow < TRANSFER_GOLD_PER_LINE then
-                                    -- YEU CAU USER: Khong du Gold -> cu Evol binh thuong!
+                                    -- Het ca Gold lan Dawn Coin -> giu fallback Evol binh thuong!
                                     blockedByGold = true
                                     goldBlockNote = string.format("Thieu Gold(%d) -> Evol bth", goldNow)
                                     SetStatus(string.format("%s: Co phoi Transfer nhung thieu Gold (%d/%d) -> Evol bth!",
@@ -2144,9 +2338,24 @@ task.spawn(function()
                                 else
                                     warn("[AA-AutoEvol] Transfer that bai (" .. tostring(msgTf) .. ") -> thu phoi khac/dung.")
                                     if tostring(msgTf):lower():find("gold") then
-                                        blockedByGold = true
-                                        goldBlockNote = "Thieu Gold -> Evol bth"
-                                        break
+                                        if Config.AutoRollMistyForGold and not StatOps.mistyTried and StatOps.getDawnCoins() >= MISTY_COST_ONE then
+                                            StatOps.mistyTried = true
+                                            local _, _, mNote = StatOps.rollAllMistyForGold(dry)
+                                            if mNote and mNote ~= "" then
+                                                table.insert(prepNotes, mNote)
+                                            end
+                                            if getGoldAmount() >= TRANSFER_GOLD_PER_LINE then
+                                                triedDonors[donor.uuid] = nil
+                                            else
+                                                blockedByGold = true
+                                                goldBlockNote = string.format("Thieu Gold(%d) -> Evol bth", getGoldAmount())
+                                                break
+                                            end
+                                        else
+                                            blockedByGold = true
+                                            goldBlockNote = "Thieu Gold -> Evol bth"
+                                            break
+                                        end
                                     end
                                 end
                             end
@@ -2499,6 +2708,7 @@ task.spawn(function()
             local extraTag = ""
             if totalSpecUsed > 0 then extraTag = extraTag .. " | R1:" .. tostring(totalSpecUsed) end
             if totalTransfers > 0 then extraTag = extraTag .. " | TF:" .. tostring(totalTransfers) end
+            if StatOps.mistyPulls > 0 then extraTag = extraTag .. " | Misty:" .. tostring(StatOps.mistyPulls) end
             local whTag = ""
             if whFailCount > 0 then
                 whTag = " | WH LOI:" .. tostring(whFailCount) .. " (" .. lastWhErr:sub(1, 32) .. ")"
